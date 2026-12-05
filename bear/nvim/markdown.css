@@ -1,0 +1,354 @@
+@import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&family=DM+Sans:ital,wght@0,400;0,500;0,700;1,400;1,500&display=swap');
+
+:root {
+  /* Gruvbox Dark — harder variant */
+  --bg: #1d2021;
+  --bg-soft: #282828;
+  --bg-hard: #171a1a;
+  --bg-code: #282828;
+  --bg-code-inline: #32302f;
+  --fg: #ebdbb2;
+  --fg-dim: #a89984;
+  --green: #b8bb26;
+  --red: #fb4934;
+  --yellow: #fabd2f;
+  --blue: #83a598;
+  --purple: #d3869b;
+  --aqua: #8ec07c;
+  --orange: #fe8019;
+  --border: #3c3836;
+  --link: #b8bb26;
+  --blockquote-border: #b8bb26;
+  --blockquote-bg: #222526;
+  --table-alt: #282828;
+  --hr: #3c3836;
+  --scrollbar: #3c3836;
+  --scrollbar-hover: #504945;
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    --bg: #fbf1c7;
+    --bg-soft: #f2e5bc;
+    --bg-hard: #f9f5d7;
+    --bg-code: #f9f5d7;
+    --bg-code-inline: #ebdbb2;
+    --fg: #3c3836;
+    --fg-dim: #7c6f64;
+    --green: #79740e;
+    --red: #cc241d;
+    --yellow: #b57614;
+    --blue: #076678;
+    --purple: #8f3f71;
+    --aqua: #427b58;
+    --orange: #af3a03;
+    --border: #d5c4a1;
+    --link: #79740e;
+    --blockquote-border: #79740e;
+    --blockquote-bg: #f9f5d7;
+    --table-alt: #f2e5bc;
+    --hr: #d5c4a1;
+    --scrollbar: #d5c4a1;
+    --scrollbar-hover: #bdae93;
+  }
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html {
+  font-size: 16px;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* header and darkmode toggle settings */
+
+#page-header {
+  border-style: none;
+}
+
+[title*="toggle" i],
+[aria-label*="theme" i],
+[class*="toggle-theme" i],
+[id*="toggle-theme" i],
+.toggle-theme,
+#toggle-theme {
+  display: none !important;
+}
+
+body {
+  font-family: 'DM Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+  background: var(--bg);
+  color: var(--fg);
+  line-height: 1.7;
+  max-width: 100%;
+  margin: 0.5em 1.5rem;
+  padding: 1.5rem 0.5rem;
+}
+
+/* this is what sets the whole bodies padding and margin (body doesnt do much idk) */
+
+#page-ctn {
+  max-width: 100% !important;
+  padding: 2rem 5rem !important;
+  margin: 0 !important;
+}
+
+/* rounded corners🤤 */
+main {
+  border-radius: 15px;
+}
+
+/* Scrollbar */
+::-webkit-scrollbar {
+  width: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--bg);
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--scrollbar);
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--scrollbar-hover);
+}
+
+/* Headings */
+h1,
+h2,
+h3,
+h4,
+h5,
+h6 {
+  color: var(--fg);
+  font-weight: 700;
+  line-height: 1.3;
+  margin-top: 2rem;
+  margin-bottom: 0.75rem;
+}
+
+h1 {
+  font-size: 2rem;
+  padding-bottom: 0.4rem;
+  border-bottom: 2px solid var(--green);
+  text-shadow: 0 0 40px rgba(184, 187, 38, 0.1);
+}
+
+h2 {
+  font-size: 1.5rem;
+  padding-bottom: 0.3rem;
+  border-bottom: 1px solid var(--border);
+}
+
+h3 {
+  font-size: 1.25rem;
+  color: var(--green);
+}
+
+h4 {
+  font-size: 1.1rem;
+  color: var(--aqua);
+}
+
+h5 {
+  font-size: 1rem;
+  color: var(--blue);
+}
+
+h6 {
+  font-size: 0.9rem;
+  color: var(--fg-dim);
+}
+
+/* Paragraphs */
+p {
+  margin-bottom: 1rem;
+
+}
+
+/* Links */
+a {
+  color: var(--link);
+  text-decoration: none;
+  border-bottom: 1px solid transparent;
+  transition: border-color 0.2s;
+}
+
+a:hover {
+  border-bottom-color: var(--link);
+}
+
+/* Bold, Italic */
+strong {
+  color: var(--orange);
+  font-weight: 700;
+}
+
+em {
+  color: var(--yellow);
+  font-style: italic;
+}
+
+/* Inline code */
+code {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.85em;
+  background: var(--bg-code-inline);
+  color: var(--aqua);
+  padding: 0.15em 0.4em;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+}
+
+/* Code blocks */
+pre {
+  background: var(--bg-code) !important;
+  border: 1px solid var(--border) !important;
+  border-left: 3px solid var(--aqua) !important;
+  border-radius: 6px;
+  padding: 1rem 1.25rem;
+  margin-bottom: 1rem;
+  overflow-x: auto;
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.45);
+}
+
+pre code {
+  background: none !important;
+  color: var(--fg) !important;
+  border: none !important;
+  padding: 0;
+  font-size: 0.85rem;
+  line-height: 1.6;
+}
+
+/* Blockquotes */
+blockquote {
+  border-left: 4px solid var(--yellow);
+  background: var(--blockquote-bg);
+  padding: 0.75rem 1rem;
+  margin-bottom: 1rem;
+  border-radius: 0 6px 6px 0;
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.35);
+}
+
+blockquote p {
+  margin-bottom: 0;
+  color: var(--fg-dim);
+}
+
+blockquote blockquote {
+  margin-top: 0.5rem;
+}
+
+/* Lists */
+ul,
+ol {
+  margin-bottom: 1rem;
+  padding-left: 1.5rem;
+}
+
+li {
+  margin-bottom: 0.35rem;
+}
+
+li>ul,
+li>ol {
+  margin-top: 0.35rem;
+  margin-bottom: 0;
+}
+
+/* Task lists */
+li input[type="checkbox"] {
+  margin-right: 0.5rem;
+  accent-color: var(--green);
+}
+
+/* Horizontal rule */
+hr {
+  border: none;
+  height: 1px;
+  background: var(--hr);
+  margin: 2rem 0;
+}
+
+/* Tables */
+table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-bottom: 1rem;
+  font-size: 0.9rem;
+}
+
+thead {
+  border-bottom: 2px solid var(--green);
+}
+
+th {
+  color: var(--green);
+  font-weight: 700;
+  text-align: left;
+  padding: 0.6rem 0.75rem;
+}
+
+td {
+  padding: 0.5rem 0.75rem;
+  border-bottom: 1px solid var(--border);
+}
+
+tr:nth-child(even) {
+  background: var(--table-alt);
+}
+
+/* Images */
+img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 6px;
+  margin: 1rem 0;
+}
+
+/* Definition lists */
+dt {
+  font-weight: 700;
+  color: var(--green);
+  margin-top: 1rem;
+}
+
+dd {
+  margin-left: 1.5rem;
+  margin-bottom: 0.5rem;
+}
+
+/* Keyboard */
+kbd {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.8em;
+  background: var(--bg-soft);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 0.1em 0.4em;
+  box-shadow: 0 1px 0 var(--border);
+}
+
+/* Footnotes */
+.footnotes {
+  font-size: 0.85rem;
+  color: var(--fg-dim);
+  border-top: 1px solid var(--border);
+  margin-top: 2rem;
+  padding-top: 1rem;
+}
+
+/* Selection */
+::selection {
+  background: var(--green);
+  color: var(--bg-hard);
+}
