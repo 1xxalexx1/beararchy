@@ -1,0 +1,337 @@
+#!/usr/bin/python3
+
+# omarchy:summary=Apply or capture a declarative Beararchy machine setup from a TOML file
+# omarchy:hidden=true
+# omarchy:args=apply <file> [--dry-run] [--yes] [--only SECTION[,SECTION]] [--allow-hooks] | capture <file> [--sections a,b] [--dotfiles PATH ...] [--force] | check <file>
+# omarchy:examples=bearconfig check profiles/example.toml | bearconfig apply machine.toml --dry-run | bearconfig capture my-machine.toml
+
+"""bearconfig: one TOML file describes a Beararchy machine.
+
+`apply` makes the machine match a config file, `capture` writes the current
+machine to one. Every machine-state read goes through a State object and every
+command through the single run() function, so the test suite can verify plans
+without touching the system. The file format is documented in
+docs/bearconfig.md.
+"""
+
+import sys
+
+if sys.version_info < (3, 11):
+    sys.stderr.write("bearconfig needs Python 3.11+ (tomllib); this is %s.\n" % ".".join(map(str, sys.version_info[:3])))
+    sys.exit(2)
+
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import time
+import tomllib
+from pathlib import Path
+
+VERSION_SUPPORTED = 1
+
+SECTIONS = ["packages", "defaults", "theme", "system", "services", "tools", "git", "dotfiles", "hooks"]
+
+SECTION_KEYS = {
+    "packages": {"native": "strlist", "aur": "strlist", "remove": "strlist"},
+    "defaults": {"browser": "str", "editor": "str", "terminal": "str", "shell": "str"},
+    "theme": {"name": "str"},
+    "system": {"timezone": "str", "locale": "str", "keyboard": "str"},
+    "services": {"enable": "strlist", "disable": "strlist", "user_enable": "strlist"},
+    "tools": {"install": "strlist"},
+    "git": {"name": "str", "email": "str"},
+    "hooks": {"post": "strlist"},
+}
+
+DOTFILE_MODES = ("copy", "link")
+
+# The tools [tools].install knows how to install, mirroring the helpers
+# bin/omarchy-setup-beararchy uses. Anything else has no installer to call.
+TOOL_NAMES = ("claude", "vibe", "hermes", "ollama", "zed", "zen", "herdr-app")
+
+
+class ConfigError(Exception):
+    """A problem in the config file: bad schema, missing include, bad value."""
+
+
+# --- TOML reading, validation, includes -------------------------------------
+
+
+def read_toml(path):
+    try:
+        with open(path, "rb") as fh:
+            return tomllib.load(fh)
+    except FileNotFoundError:
+        raise ConfigError(f"no such file: {path}")
+    except IsADirectoryError:
+        raise ConfigError(f"not a file: {path}")
+    except tomllib.TOMLDecodeError as exc:
+        raise ConfigError(f"{path}: invalid TOML: {exc}")
+
+
+def _check_str_list(section, key, value, where):
+    if not isinstance(value, list) or any(not isinstance(item, str) or not item for item in value):
+        raise ConfigError(f"{where}: [{section}] {key} must be a list of non-empty strings")
+
+
+def _check_str(section, key, value, where):
+    if not isinstance(value, str) or not value:
+        raise ConfigError(f"{where}: [{section}] {key} must be a non-empty string")
+
+
+def validate_section(section, data, where):
+    """Validate one section table; returns a normalized copy."""
+    if not isinstance(data, dict):
+        raise ConfigError(f"{where}: [{section}] must be a table")
+    for key, value in data.items():
+        kind = SECTION_KEYS[section].get(key)
+        if kind is None:
+            raise ConfigError(f"{where}: unknown key in [{section}]: {key!r} (allowed: {', '.join(sorted(SECTION_KEYS[section]))})")
+        if kind == "strlist":
+            _check_str_list(section, key, value, where)
+        else:
+            _check_str(section, key, value, where)
+    if section == "packages":
+        for conflict in ("native", "aur"):
+            overlap = sorted(set(data.get(conflict, [])) & set(data.get("remove", [])))
+            if overlap:
+                raise ConfigError(f"{where}: [packages] {conflict} and remove both name: {', '.join(overlap)}")
+    if section == "services":
+        overlap = sorted(set(data.get("enable", [])) & set(data.get("disable", [])))
+        if overlap:
+            raise ConfigError(f"{where}: [services] enable and disable both name: {', '.join(overlap)}")
+    if section == "tools":
+        unknown = [tool for tool in data.get("install", []) if tool not in TOOL_NAMES]
+        if unknown:
+            raise ConfigError(f"{where}: [tools] unknown tool: {', '.join(repr(u) for u in unknown)} (known: {', '.join(TOOL_NAMES)})")
+    return {k: v for k, v in data.items()}
+
+
+def validate_dotfiles(data, where):
+    """Validate the [dotfiles] table; returns a normalized copy."""
+    if not isinstance(data, dict):
+        raise ConfigError(f"{where}: [dotfiles] must be a table")
+    out = {}
+    for dest, entry in data.items():
+        if not isinstance(dest, str) or not dest.startswith(("~", "/")):
+            raise ConfigError(f"{where}: [dotfiles] destination must start with ~ or / (got {dest!r})")
+        if not isinstance(entry, dict):
+            raise ConfigError(f"{where}: [dotfiles] {dest!r} must be a table like {{ source = \"name\", mode = \"copy\" }}")
+        source = entry.get("source")
+        if not isinstance(source, str) or not source:
+            raise ConfigError(f"{where}: [dotfiles] {dest!r} needs a non-empty source")
+        for key in entry:
+            if key not in ("source", "mode"):
+                raise ConfigError(f"{where}: unknown key in [dotfiles] {dest!r}: {key!r} (allowed: source, mode)")
+        mode = entry.get("mode", "copy")
+        if mode not in DOTFILE_MODES:
+            raise ConfigError(f"{where}: [dotfiles] {dest!r} mode must be copy or link (got {mode!r})")
+        if not source.startswith("/") and any(part == ".." for part in Path(source).parts):
+            raise ConfigError(f"{where}: [dotfiles] {dest!r} source {source!r} must not escape the .files directory")
+        out[dest] = {"source": source, "mode": mode}
+    return out
+
+
+def validate_document(data, where, require_version):
+    """Validate a single TOML document (root or include fragment)."""
+    if not isinstance(data, dict):
+        raise ConfigError(f"{where}: the file must contain a TOML table")
+    for key in data:
+        if key not in ("version", "name", "include", *SECTIONS):
+            raise ConfigError(f"{where}: unknown top-level key: {key!r} (allowed: version, name, include, {', '.join(SECTIONS)})")
+    if "version" in data:
+        if data["version"] != VERSION_SUPPORTED:
+            raise ConfigError(f"{where}: version must be {VERSION_SUPPORTED} (got {data['version']!r})")
+    elif require_version:
+        raise ConfigError(f"{where}: missing version = {VERSION_SUPPORTED}")
+    if "name" in data and (not isinstance(data["name"], str) or not data["name"]):
+        raise ConfigError(f"{where}: name must be a non-empty string")
+    if "include" in data:
+        if not isinstance(data["include"], list) or any(not isinstance(item, str) or not item for item in data["include"]):
+            raise ConfigError(f"{where}: include must be a list of non-empty strings")
+    out = {}
+    for section in SECTIONS:
+        if section in data:
+            if section == "dotfiles":
+                out[section] = validate_dotfiles(data[section], where)
+            else:
+                out[section] = validate_section(section, data[section], where)
+    if "version" in data:
+        out["version"] = data["version"]
+    if "name" in data:
+        out["name"] = data["name"]
+    if "include" in data:
+        out["include"] = data["include"]
+    return out
+
+
+def merge_docs(base, overlay, where):
+    """Merge two validated documents; overlay wins, lists union, tables merge deep."""
+    out = dict(base)
+    for key, value in overlay.items():
+        if key not in out:
+            out[key] = value
+            continue
+        current = out[key]
+        if isinstance(current, dict) and isinstance(value, dict):
+            if key == "dotfiles":
+                for dest, entry in value.items():
+                    if dest in current:
+                        raise ConfigError(f"{where}: [dotfiles] destination {dest!r} is set twice")
+                    current[dest] = entry
+            else:
+                out[key] = merge_docs(current, value, where)
+            continue
+        if isinstance(current, list) and isinstance(value, list):
+            merged = list(current)
+            for item in value:
+                if item not in merged:
+                    merged.append(item)
+            out[key] = merged
+            continue
+        if isinstance(current, (dict, list)) or isinstance(value, (dict, list)):
+            kinds = {type(current).__name__, type(value).__name__}
+            raise ConfigError(f"{where}: {key} is {sorted(kinds)[0]} in one file and {sorted(kinds)[1]} in another")
+        out[key] = value
+    return out
+
+
+def load_document(path, chain):
+    """Load one document with its includes resolved; later files override earlier."""
+    real = Path(path).resolve()
+    if str(real) in chain:
+        cycle = " -> ".join(chain + [str(real)])
+        raise ConfigError(f"include cycle: {cycle}")
+    data = read_toml(path)
+    doc = validate_document(data, str(path), require_version=False)
+    merged = {}
+    for include in doc.get("include", []):
+        include_path = Path(path).parent / include
+        if not include_path.is_file():
+            raise ConfigError(f"{path}: missing include: {include}")
+        sub = load_document(include_path, chain + [str(real)])
+        # A fragment's version and name stay with the fragment: the machine's
+        # identity comes only from the file being loaded.
+        sub.pop("version", None)
+        sub.pop("name", None)
+        merged = merge_docs(merged, sub, f"{path} (via {include})")
+    own = {key: value for key, value in doc.items() if key != "include"}
+    if merged:
+        return merge_docs(merged, own, str(path))
+    return own
+
+
+def load_config(path):
+    """Load and validate a config file with all its includes resolved."""
+    doc = load_document(path, [])
+    return validate_document(doc, str(path), require_version=True)
+
+
+# --- TOML emitting ------------------------------------------------------------
+
+
+def toml_quote(value):
+    out = value.replace("\\", "\\\\").replace('"', '\\"')
+    out = "".join(c if ord(c) >= 0x20 and ord(c) != 0x7F else "\\u%04X" % ord(c) for c in out)
+    return f'"{out}"'
+
+
+def emit_toml(config, header=None):
+    """Render a validated config back to TOML with the hand-rolled emitter."""
+    lines = []
+    if header:
+        lines.append(f"# {header}")
+    lines.append(f"version = {config.get('version', VERSION_SUPPORTED)}")
+    if config.get("name"):
+        lines.append(f"name = {toml_quote(config['name'])}")
+    for section in SECTIONS:
+        data = config.get(section)
+        if not data:
+            continue
+        if section == "dotfiles":
+            lines.append("")
+            lines.append("[dotfiles]")
+            for dest, entry in data.items():
+                lines.append(f"{toml_quote(dest)} = {{ source = {toml_quote(entry['source'])}, mode = {toml_quote(entry['mode'])} }}")
+            continue
+        lines.append("")
+        lines.append(f"[{section}]")
+        for key in SECTION_KEYS[section]:
+            if key not in data:
+                continue
+            value = data[key]
+            if isinstance(value, list):
+                lines.append(f"{key} = [{', '.join(toml_quote(item) for item in value)}]")
+            else:
+                lines.append(f"{key} = {toml_quote(value)}")
+    return "\n".join(lines) + "\n"
+
+
+# --- check command ------------------------------------------------------------
+
+
+def describe_config(config, path):
+    """A plan-free summary of what a config file declares."""
+    lines = [f"{config.get('name') or Path(path).name} (version {config.get('version', VERSION_SUPPORTED)})"]
+    if config.get("include"):
+        lines.append(f"  include: {', '.join(config['include'])}")
+    if "packages" in config:
+        packages = config["packages"]
+        parts = [f"{len(packages.get('native', []))} native", f"{len(packages.get('aur', []))} aur", f"{len(packages.get('remove', []))} remove"]
+        lines.append(f"  packages: {', '.join(parts)}")
+    if "defaults" in config:
+        lines.append(f"  defaults: {', '.join(f'{key}={value}' for key, value in config['defaults'].items())}")
+    if "theme" in config:
+        lines.append(f"  theme: {config['theme']['name']}")
+    if "system" in config:
+        lines.append(f"  system: {', '.join(f'{key}={value}' for key, value in config['system'].items())}")
+    if "services" in config:
+        services = config["services"]
+        parts = [f"{len(services.get('enable', []))} enable", f"{len(services.get('disable', []))} disable", f"{len(services.get('user_enable', []))} user"]
+        lines.append(f"  services: {', '.join(parts)}")
+    if "tools" in config:
+        lines.append(f"  tools: {', '.join(config['tools'].get('install', []))}")
+    if "git" in config:
+        lines.append(f"  git: {', '.join(f'{key}={value}' for key, value in config['git'].items())}")
+    if "dotfiles" in config:
+        modes = [entry["mode"] for entry in config["dotfiles"].values()]
+        lines.append(f"  dotfiles: {len(config['dotfiles'])} ({', '.join(sorted(set(modes)))})")
+    if "hooks" in config:
+        lines.append(f"  hooks: {len(config['hooks'].get('post', []))} post")
+    lines.append("ok")
+    return "\n".join(lines)
+
+
+def command_check(args):
+    try:
+        config = load_config(args.file)
+    except ConfigError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    print(describe_config(config, args.file))
+    return 0
+
+
+def build_parser():
+    parser = argparse.ArgumentParser(
+        prog="bearconfig",
+        description="Apply or capture a declarative Beararchy machine setup. See docs/bearconfig.md for the file format.",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    check = sub.add_parser("check", help="Validate a config file and print a summary")
+    check.add_argument("file", help="Path to the TOML config")
+    check.set_defaults(run=command_check)
+    return parser
+
+
+def main(argv=None):
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    return args.run(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
