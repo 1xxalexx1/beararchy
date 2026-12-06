@@ -424,6 +424,26 @@ class State:
     def stdin_is_tty(self):
         return sys.stdin.isatty()
 
+    def enabled_services(self):
+        return self._enabled_units(["systemctl", "list-unit-files", "--state=enabled", "--no-legend"])
+
+    def enabled_user_services(self):
+        return self._enabled_units(["systemctl", "--user", "list-unit-files", "--state=enabled", "--no-legend"])
+
+    def _enabled_units(self, argv):
+        output = self._read(argv)
+        if output is None:
+            return None
+        units = []
+        for line in output.splitlines():
+            parts = line.split()
+            if len(parts) < 2:
+                continue
+            unit, unit_state = parts[0], parts[1]
+            if unit_state not in ("static", "indirect"):
+                units.append(unit)
+        return units
+
 
 # --- plan ---------------------------------------------------------------------
 
@@ -862,6 +882,271 @@ def command_apply(args):
     return 0
 
 
+# --- capture ------------------------------------------------------------------
+
+
+# Token and key shapes capture refuses, mirroring the sanitizer patterns of
+# the sibling bear project. Matching is case-insensitive on purpose: a
+# denylist should rather skip a harmless file than copy a secret.
+SECRET_PATTERNS = ("sk-", "ghp_", "github_pat_", "xox", "akia", "aiza", "password=", "token=")
+PRIVATE_KEY_RE = re.compile(rb"-----BEGIN[ A-Z0-9]*PRIVATE KEY", re.IGNORECASE)
+
+# Directories capture never reads, per path or content.
+FORBIDDEN_DIRS = (
+    "~/.ssh",
+    "~/.gnupg",
+    "~/.aws",
+    "~/.config/gh",
+    "~/.config/1Password",
+    "~/.mozilla",
+    "~/.config/chromium",
+    "~/.config/google-chrome",
+    "~/.config/BraveSoftware",
+    "~/.config/microsoft-edge",
+    "~/.zen",
+    "~/.config/zen",
+)
+
+
+def name_has_secret(name):
+    lowered = name.lower()
+    return any(pattern in lowered for pattern in SECRET_PATTERNS) or bool(PRIVATE_KEY_RE.search(name.encode()))
+
+
+def bytes_have_secret(data):
+    lowered = data.lower()
+    if any(pattern.encode() in lowered for pattern in SECRET_PATTERNS):
+        return True
+    return bool(PRIVATE_KEY_RE.search(data))
+
+
+def forbidden_root(path, home):
+    """The forbidden directory root that owns path, or None."""
+    for root in FORBIDDEN_DIRS:
+        root_path = Path(os.path.expanduser(root)) if root.startswith("~") else Path(root)
+        try:
+            path.relative_to(root_path)
+        except ValueError:
+            continue
+        return root
+    return None
+
+
+def _capture_tree(source, target, skipped, label):
+    if name_has_secret(source.name):
+        skipped.append(f"{label}: name matches a secret pattern, not captured")
+        return
+    if source.is_symlink():
+        if name_has_secret(os.readlink(source)):
+            skipped.append(f"{label}: link target matches a secret pattern, not captured")
+            return
+        target.parent.mkdir(parents=True, exist_ok=True)
+        os.symlink(os.readlink(source), target)
+        return
+    if source.is_dir():
+        target.mkdir(parents=True, exist_ok=True)
+        for child in sorted(source.iterdir()):
+            _capture_tree(child, target / child.name, skipped, f"{label}/{child.name}")
+        return
+    try:
+        data = source.read_bytes()
+    except OSError as exc:
+        skipped.append(f"{label}: could not read ({exc})")
+        return
+    if bytes_have_secret(data):
+        skipped.append(f"{label}: content matches a secret pattern, not captured")
+        return
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(source, target)
+
+
+def capture_dotfiles(paths, files_dir, home):
+    """Copy each requested path into files_dir; return entries and skips."""
+    entries, skipped, used = {}, [], set()
+    for raw in paths:
+        path = Path(os.path.expanduser(raw))
+        if not path.exists():
+            skipped.append(f"{raw}: not found")
+            continue
+        root = forbidden_root(path, home)
+        if root:
+            skipped.append(f"{raw}: refused ({root} is never captured)")
+            continue
+        try:
+            relative = path.relative_to(home)
+            source_name = relative.as_posix()
+            dest_name = "~/" + relative.as_posix()
+        except ValueError:
+            source_name = path.name
+            dest_name = str(path)
+        while source_name in used:
+            source_name = f"{path.parent.name}__{source_name}"
+        used.add(source_name)
+        target = files_dir / source_name
+        _capture_tree(path, target, skipped, str(path))
+        if target.exists() or target.is_symlink():
+            entries[dest_name] = {"source": source_name, "mode": "copy"}
+        else:
+            skipped.append(f"{raw}: nothing captured (every file was skipped)")
+    return entries, skipped
+
+
+def _clean_section(data):
+    return {key: value for key, value in data.items() if value} or None
+
+
+def capture_packages(state):
+    native = state.native_packages()
+    foreign = state.foreign_packages()
+    if native is None and foreign is None:
+        return None, ["packages: unsupported here (pacman not found)"]
+    data = {}
+    if native is not None:
+        data["native"] = sorted(native)
+    if foreign is not None:
+        data["aur"] = sorted(foreign)
+    return _clean_section(data), []
+
+
+def capture_defaults(state):
+    notes, data = [], {}
+    for key, reader in (("browser", state.default_browser), ("editor", state.default_editor), ("terminal", state.default_terminal)):
+        value = reader()
+        if value is None:
+            notes.append(f"defaults: unsupported here ({key} reader not found)")
+        elif value:
+            data[key] = value
+    shell = state.login_shell()
+    if shell:
+        data["shell"] = shell
+    return _clean_section(data), notes
+
+
+def capture_theme(state):
+    theme = state.current_theme()
+    if theme is None:
+        return None, ["theme: unsupported here (omarchy-theme-current not found)"]
+    if not theme or theme == "Unknown":
+        return None, ["theme: no current theme"]
+    return {"name": theme}, []
+
+
+def capture_system(state):
+    notes, data = [], {}
+    timezone = state.timezone()
+    if timezone is None:
+        notes.append("system: unsupported here (timedatectl not found)")
+    else:
+        data["timezone"] = timezone
+    locale = state.locale()
+    if locale is None:
+        notes.append("system: unsupported here (omarchy-language not found)")
+    elif locale:
+        data["locale"] = locale
+    notes.append("system: keyboard is not captured (no reader)")
+    return _clean_section(dict(data)), notes
+
+
+def capture_services(state):
+    notes, data = [], {}
+    units = state.enabled_services()
+    if units is None:
+        notes.append("services: unsupported here (systemctl not found)")
+    else:
+        data["enable"] = sorted(units)
+    user_units = state.enabled_user_services()
+    if user_units is None:
+        notes.append("services: user units unsupported here (systemctl not found)")
+    else:
+        data["user_enable"] = sorted(user_units)
+    return _clean_section(data), notes
+
+
+def capture_tools(state):
+    notes, installed = [], []
+    for tool in TOOL_NAMES:
+        present = state.tool_installed(tool)
+        if present is None:
+            notes.append(f"tools: unsupported here (presence check for {tool} not found)")
+        elif present:
+            installed.append(tool)
+    return (_clean_section({"install": installed}), notes)
+
+
+def capture_git(state):
+    # Only the identity keys; nothing credential-like is ever captured.
+    notes, data = [], {}
+    for key in ("name", "email"):
+        value = state.git_config(f"user.{key}")
+        if value is None:
+            return None, ["git: unsupported here (git not found)"]
+        if value:
+            data[key] = value
+    return _clean_section(data), notes
+
+
+CAPTURE_HANDLERS = {
+    "packages": capture_packages,
+    "defaults": capture_defaults,
+    "theme": capture_theme,
+    "system": capture_system,
+    "services": capture_services,
+    "tools": capture_tools,
+    "git": capture_git,
+}
+
+CAPTURE_SECTIONS = list(CAPTURE_HANDLERS) + ["dotfiles"]
+
+
+def command_capture(args):
+    sections = [part.strip() for part in args.sections.split(",")] if args.sections else list(CAPTURE_HANDLERS)
+    if "hooks" in sections:
+        print("error: hooks cannot be captured", file=sys.stderr)
+        return 2
+    unknown = [section for section in sections if section not in CAPTURE_SECTIONS]
+    if unknown:
+        print(f"error: unknown section(s) for capture: {', '.join(unknown)} (known: {', '.join(CAPTURE_SECTIONS)})", file=sys.stderr)
+        return 2
+    if "dotfiles" in sections and not args.dotfiles:
+        print("error: --sections dotfiles needs --dotfiles PATH", file=sys.stderr)
+        return 2
+    target = Path(args.file)
+    if target.exists() and not args.force:
+        print(f"error: refusing to overwrite {target} (use --force)", file=sys.stderr)
+        return 1
+    import socket
+
+    state = State()
+    config = {"version": 1, "name": socket.gethostname().split(".")[0]}
+    notes = []
+    for section in CAPTURE_SECTIONS:
+        if section not in sections and not (section == "dotfiles" and args.dotfiles):
+            continue
+        if section == "dotfiles":
+            files_dir = target.parent / (target.stem + ".files")
+            files_dir.mkdir(parents=True, exist_ok=True)
+            entries, skipped = capture_dotfiles(args.dotfiles, files_dir, state.home)
+            if entries:
+                config["dotfiles"] = entries
+            notes.extend(f"skipped: {line}" for line in skipped)
+            continue
+        data, section_notes = CAPTURE_HANDLERS[section](state)
+        notes.extend(section_notes)
+        if data:
+            config[section] = data
+    output = emit_toml(config, header=f"Captured by bearconfig capture on {time.strftime('%Y-%m-%d')}")
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(output)
+    except OSError as exc:
+        print(f"error: could not write {target}: {exc}", file=sys.stderr)
+        return 1
+    print(f"Wrote {target}")
+    for note in notes:
+        print(note)
+    return 0
+
+
 # --- check command ------------------------------------------------------------
 
 
@@ -925,6 +1210,13 @@ def build_parser():
     apply_parser.add_argument("--only", metavar="SECTION[,SECTION]", help="Plan and apply only these sections: " + ",".join(SECTIONS))
     apply_parser.add_argument("--allow-hooks", action="store_true", help="Run the commands in [hooks]; they never run without this")
     apply_parser.set_defaults(run=command_apply)
+
+    capture = sub.add_parser("capture", help="Write the current machine to a config file")
+    capture.add_argument("file", help="Path of the TOML file to write")
+    capture.add_argument("--sections", metavar="A,B", help="Only capture these sections: " + ",".join(CAPTURE_SECTIONS) + " (default: all but dotfiles)")
+    capture.add_argument("--dotfiles", nargs="+", metavar="PATH", help="Capture these paths as dotfiles into <file-stem>.files/ (secrets and forbidden directories are refused)")
+    capture.add_argument("--force", action="store_true", help="Overwrite the file if it exists")
+    capture.set_defaults(run=command_capture)
     return parser
 
 

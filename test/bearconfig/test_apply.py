@@ -124,17 +124,21 @@ class ApplyTestCase(unittest.TestCase):
         super().tearDown()
 
     def run_main(self, argv, stdin="", state=None, runner=None):
+        real_state = self.bc.State
         if state is not None:
             self.bc.State = lambda: state
         self.recorder = runner or RecordingRunner()
         self.bc.RUNNER = self.recorder
-        out, err = io.StringIO(), io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            with unittest.mock.patch("sys.stdin", io.StringIO(stdin)):
-                rc = self.bc.main(argv)
-        self.output = out.getvalue()
-        self.stderr = err.getvalue()
-        return rc
+        try:
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                with unittest.mock.patch("sys.stdin", io.StringIO(stdin)):
+                    rc = self.bc.main(argv)
+            self.output = out.getvalue()
+            self.stderr = err.getvalue()
+            return rc
+        finally:
+            self.bc.State = real_state
 
 
 class DryRunTest(ApplyTestCase):
