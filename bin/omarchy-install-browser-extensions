@@ -1,17 +1,15 @@
 #!/bin/bash
 
 # omarchy:summary=Install Beararchy's bundled extensions in a Chromium-based browser, or check they are current
-# omarchy:args=[--check] <chromium|chrome|brave|brave-origin|edge>
-# omarchy:examples=omarchy install browser extensions chromium | omarchy install browser extensions --check chrome
+# omarchy:args=[--check] <chromium|brave|brave-origin|edge>
+# omarchy:examples=omarchy install browser extensions chromium
 # omarchy:requires-sudo=true
 # omarchy:hidden=true
 
 # Every browser reaches the bundled extensions through copies taken when it was
 # set up: Chromium, Brave and Edge load them from the --load-extension line in
-# their flags file, Google Chrome (which ignores that flag) force-installs the
-# signed CRXs through its managed policy, and each profile registers native
-# hosts that must admit the extensions' ids. A new extension or new ids leave
-# those copies behind. Only Chrome's policy needs root.
+# their flags file, and each profile registers native hosts that must admit
+# the extensions' ids. A new extension or new ids leave those copies behind.
 
 set -euo pipefail
 
@@ -25,28 +23,20 @@ fi
 
 flags=""
 case ${1:-} in
-chrome) profile=google-chrome ;;
 chromium) profile=chromium; flags=chromium-flags.conf ;;
 brave) profile=BraveSoftware/Brave-Browser; flags=brave-flags.conf ;;
 brave-origin) profile=BraveSoftware/Brave-Origin; flags=brave-origin-flags.conf ;;
 edge) profile=microsoft-edge; flags=microsoft-edge-stable-flags.conf ;;
 *)
-  echo "Usage: omarchy-install-browser-extensions [--check] <chromium|chrome|brave|brave-origin|edge>" >&2
+  echo "Usage: omarchy-install-browser-extensions [--check] <chromium|brave|brave-origin|edge>" >&2
   exit 1
   ;;
 esac
 
 browser=$1
-chrome_policy_dir=/etc/opt/chrome/policies/managed
 host_dir=$HOME/.config/$profile/NativeMessagingHosts
 flags_file=$HOME/.config/$flags
 shipped_extensions=$(sed -n 's/^--load-extension=//p' "$OMARCHY_PATH/config/chromium-flags.conf")
-
-chrome_policy_current() {
-  browser_policy_dir_hardened "$chrome_policy_dir" &&
-    browser_policy_parents_hardened "$chrome_policy_dir" &&
-    cmp -s "$OMARCHY_PATH/default/chromium/policies/chrome-extensions.json" "$chrome_policy_dir/omarchy-extensions.json"
-}
 
 hosts_current() {
   local template
@@ -126,29 +116,10 @@ repair_flags() {
 }
 
 if [[ $check == "true" ]]; then
-  if [[ $browser == "chrome" ]]; then
-    chrome_policy_current && hosts_current
-  else
-    flags_current && hosts_current
-  fi
+  flags_current && hosts_current
 else
   omarchy-install-chromium-copy-url
   omarchy-install-chromium-ytdlp
 
-  if [[ $browser == "chrome" ]]; then
-    if ! chrome_policy_current; then
-      browser_policy_setup_dir "$chrome_policy_dir"
-      omarchy-theme-set-browser
-
-      # The theme command only refreshes Chrome when the color changed, so ask a
-      # running Chrome to load the new extension policy either way.
-      if pgrep -x chrome >/dev/null; then
-        chrome_command=google-chrome-stable
-        omarchy-cmd-present "$chrome_command" || chrome_command=google-chrome
-        "$chrome_command" --refresh-platform-policy --no-startup-window &>/dev/null || true
-      fi
-    fi
-  else
-    repair_flags
-  fi
+  repair_flags
 fi

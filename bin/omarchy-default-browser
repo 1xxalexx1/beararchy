@@ -1,7 +1,7 @@
 #!/bin/bash
 
 # omarchy:summary=Set the default browser for Beararchy and XDG handlers
-# omarchy:args=[chromium|chrome|brave|brave-origin|edge|firefox|zen|ladybird]
+# omarchy:args=[chromium|brave|brave-origin|edge|firefox|zen|ladybird]
 # omarchy:examples=omarchy default browser firefox | omarchy default browser brave
 
 installing=false
@@ -14,7 +14,6 @@ if (($# == 0)); then
   current_browser=$(omarchy-cmd-default-browser)
   case "$current_browser" in
   chromium.desktop) echo "chromium" ;;
-  google-chrome.desktop) echo "chrome" ;;
   brave-browser.desktop) echo "brave" ;;
   brave-origin.desktop) echo "brave-origin" ;;
   microsoft-edge.desktop) echo "edge" ;;
@@ -28,7 +27,6 @@ fi
 
 case "$1" in
 chromium) browser="chromium"; command="chromium"; desktop_id="chromium.desktop"; name="Chromium"; glyph= ;;
-chrome) browser="chrome"; command="google-chrome-stable"; desktop_id="google-chrome.desktop"; name="Chrome"; glyph=󰊯 ;;
 brave) browser="brave"; command="brave"; desktop_id="brave-browser.desktop"; name="Brave"; glyph=󰖟 ;;
 brave-origin) browser="brave-origin"; command="brave-origin"; desktop_id="brave-origin.desktop"; name="Brave Origin"; glyph=󰖟 ;;
 edge) browser="edge"; command="microsoft-edge-stable"; desktop_id="microsoft-edge.desktop"; name="Edge"; glyph=󰇩 ;;
@@ -36,7 +34,7 @@ firefox) browser="firefox"; command="firefox"; desktop_id="firefox.desktop"; nam
 zen) browser="zen"; command="zen-browser"; desktop_id="zen.desktop"; name="Zen"; glyph=󰖟 ;;
 ladybird) browser="ladybird"; command="ladybird"; desktop_id="org.ladybird.Ladybird.desktop"; name="Ladybird"; glyph= ;;
 *)
-  echo "Usage: omarchy-default-browser <chromium|chrome|brave|brave-origin|edge|firefox|zen|ladybird>"
+  echo "Usage: omarchy-default-browser <chromium|brave|brave-origin|edge|firefox|zen|ladybird>"
   exit 1
   ;;
 esac
@@ -49,14 +47,9 @@ if omarchy-cmd-missing "$command"; then
   fi
 elif [[ $browser != "firefox" && $browser != "zen" && $browser != "ladybird" ]] && ! omarchy-install-browser-extensions --check "$browser"; then
   # The bundled extensions reach each browser through copies taken at setup,
-  # which go stale when an extension or its id changes. Chrome's copy is a
-  # root-owned policy, so repair it where a sudo prompt can be answered.
-  if [[ $installing == "false" && $browser == "chrome" ]]; then
-    exec omarchy-launch-floating-terminal-with-presentation omarchy-default-browser --install "$browser"
-  else
-    [[ $installing == "true" ]] && echo "Updating $name browser extensions..."
-    omarchy-install-browser-extensions "$browser" || exit 1
-  fi
+  # which go stale when an extension or its id changes.
+  [[ $installing == "true" ]] && echo "Updating $name browser extensions..."
+  omarchy-install-browser-extensions "$browser" || exit 1
 fi
 
 # xdg-settings checks what it set by reading the handler back, which the
