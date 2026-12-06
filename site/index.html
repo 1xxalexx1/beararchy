@@ -7,7 +7,7 @@
   <meta name="description" content="Beararchy is a bear-flavoured, de-bloated fork of Omarchy, the Arch + Hyprland distribution by DHH.">
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#1a120b">
-  <link rel="icon" type="image/png" href="icon.png">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%276%27 fill=%27%23f0a93a%27/%3E%3Ctext x=%2716%27 y=%2723%27 font-size=%2720%27 text-anchor=%27middle%27 font-family=%27monospace%27 font-weight=%27bold%27 fill=%27%231c1109%27%3EB%3C/text%3E%3C/svg%3E">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -16,8 +16,17 @@
   <header class="site-header">
     <div class="wrap header-inner">
       <a class="brand" href="#top" aria-label="Beararchy home">
-        <img class="brand-icon" src="icon.png" width="300" height="300" alt="Beararchy bear icon">
-        <img class="brand-logo" src="logo.svg" width="1215" height="285" alt="Beararchy">
+        <pre class="brand-bear" aria-hidden="true">    .--.              .--.
+   : (\ ". _......_ ." /) :
+    '.    `        `    .'
+     /'   _        _   `\
+    /     0}      {0     \
+   |       /      \       |
+   |     /'        `\     |
+    \   | .  .==.  . |   /
+     '._ \.' \__/ './ _.'
+     /  ``'._-''-_.'``  \</pre>
+        <span class="brand-name">Beararchy</span>
       </a>
       <nav aria-label="Main">
         <ul class="nav-list">
@@ -76,7 +85,7 @@
           </li>
           <li>
             <h3>Bear branding</h3>
-            <p>The name, the bear art and the bear icon replace the Omarchy branding.</p>
+            <p>The name and the bear art replace the Omarchy branding in the About screen and text; some upstream artwork is still unchanged.</p>
           </li>
         </ul>
       </div>

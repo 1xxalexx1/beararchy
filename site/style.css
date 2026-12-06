@@ -341,3 +341,6 @@ a:hover {
     animation: none !important;
   }
 }
+
+.brand-bear { margin: 0; font: 6px/1 ui-monospace, monospace; color: #f0a93a; white-space: pre; }
+.brand-name { font-size: 1.6rem; font-weight: 700; color: #f6e7d0; letter-spacing: .02em; }
