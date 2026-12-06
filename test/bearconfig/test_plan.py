@@ -1,7 +1,9 @@
 import importlib.machinery
 import importlib.util
+import os
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -36,6 +38,14 @@ ALL_HELPERS = {
     "omarchy-theme-current",
     "omarchy-language",
     "timedatectl",
+    "systemctl",
+    "git",
+    "uv",
+    "omarchy-install-ai-cli",
+    "omarchy-install-hermes-cli",
+    "omarchy-install-editor-zed",
+    "omarchy-install-browser",
+    "omarchy-install-ai-herdr",
 }
 
 
@@ -54,12 +64,17 @@ class FakeStateMixin:
         self.loc = state.get("locale", "en_US.UTF-8")
         self.registry = state.get("registry", {"en_US.UTF-8": ("en", "omarchy-language"), "en_DK.UTF-8": ("en-DK", "omarchy-region-formats")})
         self.helpers = set(state.get("helpers", ALL_HELPERS))
+        self.services = set(state.get("services", []))
+        self.user_services = set(state.get("user_services", []))
+        self.git = dict(state.get("git", {}))
+        self.tools = set(state.get("tools", []))
+        self.cmds = set(state.get("cmds", []))
 
     def helper_available(self, name):
         return name in self.helpers
 
     def cmd_present(self, name):
-        return True
+        return name in self.cmds
 
     def package_present(self, pkg):
         if "omarchy-pkg-present" not in self.helpers:
@@ -89,6 +104,27 @@ class FakeStateMixin:
 
     def locale_registry(self):
         return self.registry
+
+    def service_enabled(self, unit):
+        if "systemctl" not in self.helpers:
+            return None
+        return unit in self.services
+
+    def user_service_enabled(self, unit):
+        if "systemctl" not in self.helpers:
+            return None
+        return unit in self.user_services
+
+    def git_config(self, key):
+        if "git" not in self.helpers:
+            return None
+        return self.git.get(key, "")
+
+    def tool_installed(self, tool):
+        checks = {"claude": "omarchy-install-ai-cli", "hermes": "omarchy-install-hermes-cli"}
+        if tool in checks and checks[tool] not in self.helpers:
+            return None
+        return tool in self.tools
 
 
 class PlanTestCase(unittest.TestCase):
@@ -259,7 +295,241 @@ class SystemPlanTest(PlanTestCase):
         self.assertEqual(notes, [("system", "unsupported here: keyboard (no non-interactive omarchy helper)")])
 
 
-class BuildPlanTest(PlanTestCase):
+class ServicesPlanTest(PlanTestCase):
+    def test_enable_and_disable(self):
+        state = self.state_cls(services={"on.service"})
+        actions, notes = self.plan(
+            'version = 1\n\n[services]\nenable = ["off.service"]\ndisable = ["on.service"]\n', state
+        )
+        self.assertEqual(self.texts(actions), ["enable off.service", "disable on.service"])
+        self.assertEqual(self.argvs(actions), [
+            ["sudo", "systemctl", "enable", "off.service"],
+            ["sudo", "systemctl", "disable", "on.service"],
+        ])
+        self.assertTrue(all(action.needs_sudo for action in actions))
+
+    def test_user_enable_needs_no_sudo(self):
+        actions, notes = self.plan('version = 1\n\n[services]\nuser_enable = ["foo.service"]\n')
+        self.assertEqual(self.texts(actions), ["user enable foo.service"])
+        self.assertEqual(self.argvs(actions), [["systemctl", "--user", "enable", "foo.service"]])
+        self.assertFalse(actions[0].needs_sudo)
+
+    def test_enabled_units_need_nothing(self):
+        state = self.state_cls(services={"on.service"}, user_services={"foo.service"})
+        actions, notes = self.plan(
+            'version = 1\n\n[services]\nenable = ["on.service"]\ndisable = ["off.service"]\nuser_enable = ["foo.service"]\n', state
+        )
+        self.assertEqual((actions, notes), ([], []))
+
+    def test_missing_systemctl_is_unsupported(self):
+        actions, notes = self.plan(
+            'version = 1\n\n[services]\nenable = ["docker.service"]\n',
+            self.state_cls(helpers=set()),
+        )
+        self.assertEqual(actions, [])
+        self.assertEqual(notes, [("services", "unsupported here: systemctl not found")])
+
+
+class ToolsPlanTest(PlanTestCase):
+    def test_each_tool_uses_its_helper(self):
+        actions, notes = self.plan(
+            'version = 1\n\n[tools]\ninstall = ["claude", "vibe", "hermes", "zed", "zen", "herdr-app"]\n',
+            self.state_cls(helpers=ALL_HELPERS - {"omarchy-pkg-add"}),
+        )
+        self.assertEqual(self.argvs(actions), [
+            ["omarchy-install-ai-cli", "claude"],
+            ["uv", "tool", "install", "--python", "3.12", "mistral-vibe"],
+            ["omarchy-install-hermes-cli", "--now"],
+            ["omarchy-install-editor-zed"],
+            ["omarchy-install-browser", "zen"],
+            ["omarchy-install-ai-herdr"],
+        ])
+        self.assertEqual([a.needs_sudo for a in actions], [True, False, True, True, True, False])
+
+    def test_ollama_picks_the_gpu_variant(self):
+        actions, _ = self.plan('version = 1\n\n[tools]\ninstall = ["ollama"]\n', self.state_cls(cmds=["nvidia-smi"]))
+        self.assertEqual(self.argvs(actions), [["omarchy-pkg-add", "ollama-cuda"]])
+        actions, _ = self.plan('version = 1\n\n[tools]\ninstall = ["ollama"]\n', self.state_cls(cmds=["rocminfo"]))
+        self.assertEqual(self.argvs(actions), [["omarchy-pkg-add", "ollama-rocm"]])
+        actions, _ = self.plan('version = 1\n\n[tools]\ninstall = ["ollama"]\n')
+        self.assertEqual(self.argvs(actions), [["omarchy-pkg-add", "ollama"]])
+        self.assertTrue(actions[0].needs_sudo)
+
+    def test_installed_tools_need_nothing(self):
+        actions, notes = self.plan(
+            'version = 1\n\n[tools]\ninstall = ["claude", "vibe"]\n',
+            self.state_cls(tools={"claude", "vibe"}),
+        )
+        self.assertEqual((actions, notes), ([], []))
+
+    def test_missing_install_helper_is_unsupported(self):
+        actions, notes = self.plan(
+            'version = 1\n\n[tools]\ninstall = ["claude", "vibe"]\n',
+            self.state_cls(helpers=set()),
+        )
+        self.assertEqual(actions, [])
+        self.assertEqual(notes, [("tools", "unsupported here: presence check for claude, uv not found")])
+
+
+class GitPlanTest(PlanTestCase):
+    def test_changed_values_get_actions(self):
+        actions, notes = self.plan(
+            'version = 1\n\n[git]\nname = "Alex"\nemail = "alex@example.com"\n',
+            self.state_cls(git={"user.name": "Old", "user.email": "old@example.com"}),
+        )
+        self.assertEqual(self.texts(actions), ['user.name: Alex (currently Old)', "user.email: alex@example.com (currently old@example.com)"])
+        self.assertEqual(self.argvs(actions), [
+            ["git", "config", "--global", "user.name", "Alex"],
+            ["git", "config", "--global", "user.email", "alex@example.com"],
+        ])
+
+    def test_unset_and_matching_values(self):
+        actions, _ = self.plan('version = 1\n\n[git]\nname = "Alex"\n', self.state_cls(git={}))
+        self.assertEqual(self.texts(actions), ["user.name: Alex (currently unset)"])
+        actions, notes = self.plan('version = 1\n\n[git]\nname = "Alex"\n', self.state_cls(git={"user.name": "Alex"}))
+        self.assertEqual((actions, notes), ([], []))
+
+    def test_only_name_and_email_are_touched(self):
+        actions, notes = self.plan('version = 1\n\n[git]\nname = "Alex"\n', self.state_cls(git={"user.signingkey": "SECRET"}))
+        self.assertEqual(len(actions), 1)
+        self.assertEqual(actions[0].argv[-2], "user.name")
+
+    def test_missing_git_is_unsupported(self):
+        actions, notes = self.plan('version = 1\n\n[git]\nname = "Alex"\n', self.state_cls(helpers=set()))
+        self.assertEqual(actions, [])
+        self.assertEqual(notes, [("git", "unsupported here: git not found")])
+
+
+class DotfilesPlanTest(PlanTestCase):
+    def setUp(self):
+        super().setUp()
+        self.home = self.tmp / "home"
+        self.home.mkdir()
+        # ~ destinations must expand against a scratch home, never the
+        # invoking user's real one.
+        self._home = unittest.mock.patch.dict(os.environ, {"HOME": str(self.home)})
+        self._home.start()
+        self.ctx = self.bc.Context(self.tmp / "machine.toml")
+        self.ctx.files_dir.mkdir()
+        self.state = self.state_cls()
+
+    def tearDown(self):
+        self._home.stop()
+        super().tearDown()
+
+    def plan_dotfiles(self, body, ctx=None):
+        config = self.bc.load_config(write_toml(self.tmp, "machine.toml", f"version = 1\n\n[dotfiles]\n{body}"))
+        return self.bc.build_plan(config, self.state, ctx or self.ctx)
+
+    def entry(self, name, content="default"):
+        source = self.ctx.files_dir / name
+        source.parent.mkdir(parents=True, exist_ok=True)
+        source.write_text(content)
+        return source
+
+    def test_tilde_expands_to_the_invoking_home(self):
+        self.entry("mine.fish", "content")
+        actions, notes = self.plan_dotfiles('"~/.config/fish/conf.d/mine.fish" = { source = "mine.fish" }')
+        self.assertEqual(len(actions), 1)
+        self.assertIn(f"-> {self.home}/", actions[0].text)
+        actions[0].fs()
+        dest = self.home / ".config/fish/conf.d/mine.fish"
+        self.assertEqual(dest.read_text(), "content")
+
+    def test_up_to_date_copy_needs_nothing(self):
+        self.entry("mine.fish", "content")
+        dest = self.home / "mine.fish"
+        dest.write_text("content")
+        actions, notes = self.plan_dotfiles('"~/mine.fish" = { source = "mine.fish" }')
+        self.assertEqual((actions, notes), ([], []))
+
+    def test_changed_copy_backs_up_destination(self):
+        source = self.entry("mine.fish", "new content")
+        dest = self.home / "mine.fish"
+        dest.write_text("old content")
+        actions, _ = self.plan_dotfiles('"~/mine.fish" = { source = "mine.fish" }')
+        self.assertEqual(len(actions), 1)
+        actions[0].fs()
+        self.assertEqual(dest.read_text(), "new content")
+        backups = list(self.home.glob("mine.fish.bearconfig-backup.*"))
+        self.assertEqual(len(backups), 1)
+        self.assertEqual(backups[0].read_text(), "old content")
+        # Idempotent: the second plan sees the copy in place and does nothing.
+        actions, notes = self.plan_dotfiles('"~/mine.fish" = { source = "mine.fish" }')
+        self.assertEqual((actions, notes), ([], []))
+
+    def test_directory_copy_and_sync(self):
+        self.entry("nvim/init.lua", "vimscript")
+        self.entry("nvim/lua/opts.lua", "opts")
+        actions, notes = self.plan_dotfiles('"~/.config/nvim" = { source = "nvim", mode = "copy" }')
+        self.assertEqual(len(actions), 1)
+        actions[0].fs()
+        dest = self.home / ".config/nvim"
+        self.assertEqual((dest / "init.lua").read_text(), "vimscript")
+        self.assertEqual((dest / "lua" / "opts.lua").read_text(), "opts")
+        actions, notes = self.plan_dotfiles('"~/.config/nvim" = { source = "nvim", mode = "copy" }')
+        self.assertEqual((actions, notes), ([], []))
+        # A file changed on the destination side is out of sync again.
+        (dest / "init.lua").write_text("edited")
+        actions, notes = self.plan_dotfiles('"~/.config/nvim" = { source = "nvim", mode = "copy" }')
+        self.assertEqual(len(actions), 1)
+
+    def test_link_mode_is_idempotent(self):
+        source = self.entry("target", "content")
+        actions, _ = self.plan_dotfiles('"~/linked" = { source = "target", mode = "link" }')
+        self.assertIn("link ", actions[0].text)
+        actions[0].fs()
+        dest = self.home / "linked"
+        self.assertTrue(dest.is_symlink())
+        self.assertEqual(os.readlink(dest), str(source))
+        actions, notes = self.plan_dotfiles('"~/linked" = { source = "target", mode = "link" }')
+        self.assertEqual((actions, notes), ([], []))
+
+    def test_link_replaces_existing_file_with_backup(self):
+        self.entry("target", "content")
+        dest = self.home / "linked"
+        dest.write_text("old")
+        actions, _ = self.plan_dotfiles('"~/linked" = { source = "target", mode = "link" }')
+        actions[0].fs()
+        self.assertTrue(dest.is_symlink())
+        backups = list(self.home.glob("linked.bearconfig-backup.*"))
+        self.assertEqual(len(backups), 1)
+        self.assertEqual(backups[0].read_text(), "old")
+
+    def test_missing_source_is_a_note(self):
+        actions, notes = self.plan_dotfiles('"~/missing" = { source = "not-there" }')
+        self.assertEqual(actions, [])
+        self.assertEqual(len(notes), 1)
+        self.assertIn("missing source", notes[0][1])
+
+    def test_absolute_source_outside_files_dir_is_allowed(self):
+        external = self.tmp / "external.conf"
+        external.write_text("external")
+        actions, notes = self.plan_dotfiles('"~/external.conf" = { source = "%s" }' % external)
+        self.assertEqual(len(actions), 1)
+        actions[0].fs()
+        self.assertEqual((self.home / "external.conf").read_text(), "external")
+
+
+class HooksPlanTest(PlanTestCase):
+    def test_hooks_are_planned_but_gated(self):
+        actions, notes = self.plan('version = 1\n\n[hooks]\npost = ["echo done", "touch /tmp/x"]\n')
+        self.assertEqual(self.texts(actions), ["post: echo done", "post: touch /tmp/x"])
+        self.assertEqual(self.argvs(actions), [["bash", "-c", "echo done"], ["bash", "-c", "touch /tmp/x"]])
+        self.assertTrue(all(action.hook for action in actions))
+        self.assertFalse(any(action.needs_sudo for action in actions))
+        self.assertEqual(notes, [])
+
+    def test_hooks_render_with_their_gate(self):
+        config = self.bc.load_config(write_toml(self.tmp, "m.toml", 'version = 1\n\n[hooks]\npost = ["echo done"]\n'))
+        ctx = self.bc.Context(self.tmp / "m.toml")
+        actions, notes = self.bc.build_plan(config, self.state_cls(), ctx)
+        text = self.bc.render_plan(actions, notes, config, self.tmp / "m.toml")
+        self.assertIn("hooks:", text)
+        self.assertIn("post: echo done", text)
+
+
+
     FULL = (
         'version = 1\nname = "full"\n\n[packages]\nnative = ["fd"]\nremove = ["pinta"]\n'
         '\n[defaults]\nbrowser = "zen"\n\n[theme]\nname = "gruvbox"\n'

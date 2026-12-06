@@ -383,6 +383,39 @@ class State:
                     registry[locale] = (code, helper)
         return registry or None
 
+    def service_enabled(self, unit):
+        if not self.helper_available("systemctl"):
+            return None
+        return run(["systemctl", "is-enabled", unit]).rc == 0
+
+    def user_service_enabled(self, unit):
+        if not self.helper_available("systemctl"):
+            return None
+        return run(["systemctl", "--user", "is-enabled", unit]).rc == 0
+
+    def git_config(self, key):
+        if not self.helper_available("git"):
+            return None
+        return run(["git", "config", "--global", key]).stdout.strip()
+
+    def tool_installed(self, tool):
+        """Mirror the presence checks bin/omarchy-setup-beararchy uses."""
+        if tool == "claude":
+            if not self.helper_available("omarchy-install-ai-cli"):
+                return None
+            return run(["omarchy-install-ai-cli", "--check", "claude"]).rc == 0
+        if tool == "hermes":
+            if not self.helper_available("omarchy-install-hermes-cli"):
+                return None
+            return run(["omarchy-install-hermes-cli", "--check"]).rc == 0
+        commands = {"vibe": "vibe", "ollama": "ollama", "zed": "zeditor", "zen": "zen-browser"}
+        if tool in commands:
+            return self.cmd_present(commands[tool])
+        if tool == "herdr-app":
+            path = self.home / ".local/bin/herdr-app"
+            return path.is_file() and os.access(path, os.X_OK)
+        return None
+
 
 # --- plan ---------------------------------------------------------------------
 
@@ -515,11 +548,191 @@ def plan_system(section, state, ctx):
     return actions, notes
 
 
+def plan_services(section, state, ctx):
+    actions, notes, missing = [], [], []
+    for unit in section.get("enable", []):
+        enabled = state.service_enabled(unit)
+        if enabled is None:
+            missing.append("systemctl")
+        elif not enabled:
+            actions.append(Action("services", f"enable {unit}", argv=["sudo", "systemctl", "enable", unit], needs_sudo=True))
+    for unit in section.get("disable", []):
+        enabled = state.service_enabled(unit)
+        if enabled is None:
+            missing.append("systemctl")
+        elif enabled:
+            actions.append(Action("services", f"disable {unit}", argv=["sudo", "systemctl", "disable", unit], needs_sudo=True))
+    for unit in section.get("user_enable", []):
+        enabled = state.user_service_enabled(unit)
+        if enabled is None:
+            missing.append("systemctl")
+        elif not enabled:
+            actions.append(Action("services", f"user enable {unit}", argv=["systemctl", "--user", "enable", unit]))
+    _unsupported(notes, missing)
+    return actions, notes
+
+
+def tool_install(tool, state):
+    """(argv, needs_sudo, helper) mirroring bin/omarchy-setup-beararchy."""
+    if tool == "ollama":
+        pkg = "ollama"
+        if state.cmd_present("nvidia-smi"):
+            pkg = "ollama-cuda"
+        elif state.cmd_present("rocminfo"):
+            pkg = "ollama-rocm"
+        return (["omarchy-pkg-add", pkg], True, "omarchy-pkg-add", pkg)
+    installs = {
+        "claude": (["omarchy-install-ai-cli", "claude"], True, "omarchy-install-ai-cli", None),
+        # Arch's system Python moves faster than the mistral-vibe wheel set;
+        # the pinned minor lets uv fetch a prebuilt wheel (as in
+        # bin/omarchy-setup-beararchy).
+        "vibe": (["uv", "tool", "install", "--python", "3.12", "mistral-vibe"], False, "uv", None),
+        "hermes": (["omarchy-install-hermes-cli", "--now"], True, "omarchy-install-hermes-cli", None),
+        "zed": (["omarchy-install-editor-zed"], True, "omarchy-install-editor-zed", None),
+        "zen": (["omarchy-install-browser", "zen"], True, "omarchy-install-browser", None),
+        "herdr-app": (["omarchy-install-ai-herdr"], False, "omarchy-install-ai-herdr", None),
+    }
+    return installs[tool]
+
+
+def plan_tools(section, state, ctx):
+    actions, notes, missing = [], [], []
+    for tool in section.get("install", []):
+        installed = state.tool_installed(tool)
+        if installed is None:
+            missing.append(f"presence check for {tool}")
+            continue
+        if installed:
+            continue
+        argv, needs_sudo, helper, pkg = tool_install(tool, state)
+        if not state.helper_available(helper):
+            missing.append(helper)
+            continue
+        actions.append(Action("tools", f"install {tool}" + (f" ({pkg})" if pkg else ""), argv=argv, needs_sudo=needs_sudo))
+    _unsupported(notes, missing)
+    return actions, notes
+
+
+def plan_git(section, state, ctx):
+    actions, notes, missing = [], [], []
+    for key in ("name", "email"):
+        if key not in section:
+            continue
+        current = state.git_config(f"user.{key}")
+        if current is None:
+            missing.append("git")
+            continue
+        if current != section[key]:
+            actions.append(Action("git", f"user.{key}: {section[key]} (currently {current or 'unset'})", argv=["git", "config", "--global", f"user.{key}", section[key]]))
+    _unsupported(notes, missing)
+    return actions, notes
+
+
+# --- dotfiles -----------------------------------------------------------------
+
+
+def backup_path(dest):
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    candidate = Path(f"{dest}.bearconfig-backup.{stamp}")
+    counter = 1
+    while candidate.exists() or candidate.is_symlink():
+        candidate = Path(f"{dest}.bearconfig-backup.{stamp}-{counter}")
+        counter += 1
+    return candidate
+
+
+def _bytes_equal(one, two):
+    with open(one, "rb") as a, open(two, "rb") as b:
+        while True:
+            chunk_a, chunk_b = a.read(65536), b.read(65536)
+            if chunk_a != chunk_b:
+                return False
+            if not chunk_a:
+                return True
+
+
+def paths_in_sync(source, dest):
+    """True when dest already holds exactly what placing source would give."""
+    if source.is_symlink():
+        return dest.is_symlink() and os.readlink(dest) == os.readlink(source)
+    if source.is_dir():
+        if not dest.is_dir() or dest.is_symlink():
+            return False
+        source_files = {p.relative_to(source).as_posix(): p for p in source.rglob("*")}
+        dest_files = {p.relative_to(dest).as_posix(): p for p in dest.rglob("*")}
+        if set(source_files) != set(dest_files):
+            return False
+        return all(paths_in_sync(sp, dest_files[rel]) for rel, sp in source_files.items())
+    if dest.is_symlink() or not dest.is_file():
+        return False
+    return _bytes_equal(source, dest)
+
+
+def resolve_source(entry, ctx):
+    source = entry["source"]
+    if source.startswith("/"):
+        return Path(source).resolve()
+    resolved = (ctx.files_dir / source).resolve()
+    # The schema rejects "..", so this only fires on a symlink planted inside
+    # the .files directory pointing out of it.
+    if not resolved.is_relative_to(ctx.files_dir.resolve()):
+        return None
+    return resolved
+
+
+def place_dotfile(source, dest, mode):
+    """Backup any existing destination, then copy or link the source in."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if dest.is_symlink() or dest.exists():
+        backup = backup_path(dest)
+        shutil.move(str(dest), str(backup))
+    if mode == "link":
+        os.symlink(str(source), str(dest))
+    elif source.is_dir():
+        shutil.copytree(source, dest, symlinks=True)
+    else:
+        shutil.copy2(source, dest)
+
+
+def plan_dotfiles(section, state, ctx):
+    actions, notes = [], []
+    for dest_name, entry in section.items():
+        dest = ctx.expand(dest_name)
+        source = resolve_source(entry, ctx)
+        if source is None:
+            notes.append(f"unsafe source for {dest}: {entry['source']} escapes {ctx.files_dir}")
+            continue
+        if not source.exists():
+            notes.append(f"missing source for {dest}: {source}")
+            continue
+        mode = entry["mode"]
+        if mode == "link":
+            if dest.is_symlink() and os.readlink(dest) == str(source):
+                continue
+            actions.append(Action("dotfiles", f"link {dest} -> {source}", fs=lambda source=source, dest=dest: place_dotfile(source, dest, "link")))
+        else:
+            if dest.exists() and paths_in_sync(source, dest):
+                continue
+            actions.append(Action("dotfiles", f"copy {source} -> {dest}", fs=lambda source=source, dest=dest: place_dotfile(source, dest, "copy")))
+    return actions, notes
+
+
+def plan_hooks(section, state, ctx):
+    # Hooks always show in the plan; they only run under --allow-hooks.
+    actions = [Action("hooks", f"post: {command}", argv=["bash", "-c", command], hook=True) for command in section.get("post", [])]
+    return actions, []
+
+
 PLAN_HANDLERS = {
     "packages": plan_packages,
     "defaults": plan_defaults,
     "theme": plan_theme,
     "system": plan_system,
+    "services": plan_services,
+    "tools": plan_tools,
+    "git": plan_git,
+    "dotfiles": plan_dotfiles,
+    "hooks": plan_hooks,
 }
 
 
