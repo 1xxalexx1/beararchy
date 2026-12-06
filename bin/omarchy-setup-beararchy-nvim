@@ -1,0 +1,28 @@
+#!/bin/bash
+
+# omarchy:summary=Install the Beararchy Neovim config with Omarchy theme sync
+# omarchy:hidden=true
+
+set -euo pipefail
+
+source_dir="$OMARCHY_PATH/bear/nvim"
+target="$HOME/.config/nvim"
+marker="$target/.beararchy"
+
+[[ -d $source_dir ]] || { echo "Missing $source_dir" >&2; exit 1; }
+
+if [[ -f $marker && ${1:-} != "--force" ]]; then
+  exit 0
+fi
+
+if [[ -e $target || -L $target ]]; then
+  backup="$target.backup.$(date +%Y%m%d-%H%M%S)"
+  echo "Backing up $target to $backup"
+  mv "$target" "$backup"
+fi
+
+mkdir -p "$(dirname "$target")"
+cp -a "$source_dir" "$target"
+ln -snf ../../../../.local/state/omarchy/current/theme/neovim.lua "$target/lua/plugins/theme.lua"
+touch "$marker"
+echo "Installed Beararchy Neovim config to $target"

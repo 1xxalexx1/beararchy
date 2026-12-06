@@ -1,0 +1,38 @@
+#!/bin/bash
+
+# omarchy:summary=Sync the generated Beararchy theme to all Zen browser profiles
+# omarchy:hidden=true
+
+CURRENT_THEME_DIR="$HOME/.local/state/omarchy/current/theme"
+
+[[ -f $CURRENT_THEME_DIR/zen.css ]] || exit 0
+
+shopt -s nullglob
+# Zen moved its profile root from ~/.zen to ~/.config/zen (seen in 1.25);
+# scan both so either layout gets the theme.
+profiles=()
+for root in "$HOME/.config/zen" "$HOME/.zen"; do
+  [[ -d $root ]] || continue
+  for profile in "$root"/*/; do
+    profiles+=("$profile")
+  done
+done
+[[ ${#profiles[@]} -gt 0 ]] || exit 0
+
+for profile in "${profiles[@]}"; do
+  [[ -f ${profile}prefs.js ]] || continue
+
+  chrome_dir="${profile}chrome"
+  mkdir -p "$chrome_dir"
+  cp "$CURRENT_THEME_DIR/zen.css" "$chrome_dir/userChrome.css"
+
+  # userChrome.css only loads when the legacy stylesheets pref is on. user.js
+  # wins over prefs.js at startup, so the pref survives Zen rewriting prefs.
+  # A profile that already sets the pref, either way, keeps that choice.
+  user_js="${profile}user.js"
+  pref='user_pref("toolkit.legacyUserProfileCustomizations.stylesheets", true);'
+  if [[ -f $user_js ]] && grep -q 'toolkit.legacyUserProfileCustomizations.stylesheets' "$user_js"; then
+    continue
+  fi
+  printf '%s\n' "$pref" >>"$user_js"
+done

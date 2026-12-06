@@ -1,0 +1,98 @@
+#!/bin/bash
+
+# omarchy:summary=Apply Beararchy's opinionated setup; safe to run again
+# omarchy:hidden=true
+# omarchy:requires-sudo=true
+
+set -uo pipefail
+
+failed=()
+step() {
+  local name=$1
+  shift
+  echo -e "\n== $name"
+  "$@" || failed+=("$name")
+}
+
+remove_launchers() {
+  local dir="$HOME/.local/share/applications" f
+  for f in Amap Basecamp Bilibili ChatGPT DeepSeek Discord "Google Contacts" "Google Maps" "Google Messages" "Google Photos" HEY Netflix Qwen Spotify Weibo WhatsApp X YouTube Zoom; do
+    rm -f "$dir/$f.desktop"
+  done
+  update-desktop-database "$dir" 2>/dev/null || true
+}
+
+drop_packages() {
+  local pkg
+  for pkg in aether cliamp libreoffice-fresh pinta obsidian omacut monologue omacalc omawrite hype signed fantasi flowtunes google-chrome basecamp-cli hey-cli omarchy-nvim; do
+    if omarchy-pkg-present "$pkg"; then
+      omarchy-pkg-drop "$pkg" || echo "Could not drop $pkg (left installed)"
+    fi
+  done
+}
+
+install_claude() { omarchy-install-ai-cli --check claude || omarchy-install-ai-cli claude; }
+install_hermes() { omarchy-install-hermes-cli --check || omarchy-install-hermes-cli --now; }
+install_vibe() {
+  omarchy-cmd-present vibe && return 0
+  # Arch's system Python moves faster than the mistral-vibe wheel set; without a
+  # matching wheel uv falls back to a source build that needs cargo. Pin an
+  # older minor so uv fetches a managed interpreter with a prebuilt wheel.
+  uv tool install --python 3.12 mistral-vibe
+}
+
+install_ollama() {
+  omarchy-cmd-present ollama && return 0
+  local pkg=ollama
+  if omarchy-cmd-present nvidia-smi; then pkg=ollama-cuda
+  elif omarchy-cmd-present rocminfo; then pkg=ollama-rocm
+  fi
+  omarchy-pkg-add "$pkg"
+}
+
+install_zed() { omarchy-cmd-present zeditor || omarchy-install-editor-zed; }
+install_zen() { omarchy-cmd-present zen-browser || omarchy-install-browser zen; }
+install_herdr_app() { [[ -x $HOME/.local/bin/herdr-app ]] || omarchy-install-ai-herdr; }
+
+clean_dock_pins() {
+  local shell_json="$HOME/.config/omarchy/shell.json" tmp
+  [[ -f $shell_json ]] || return 0
+  command -v jq >/dev/null || return 0
+  # Installs provisioned before the fork keep upstream's dock pins in the user
+  # copy of shell.json; the repo default only reaches fresh provisions.
+  tmp=$(mktemp) || return 0
+  if jq '(.dock.pinned // []) |= map(select(. != "omacalc" and . != "omawrite" and . != "cliamp"))' \
+    "$shell_json" >"$tmp"; then
+    cat "$tmp" >"$shell_json"
+  fi
+  rm -f "$tmp"
+}
+
+set_branding() {
+  mkdir -p "$HOME/.config/omarchy/branding"
+  cp "$OMARCHY_PATH/icon.txt" "$HOME/.config/omarchy/branding/about.txt"
+  cp "$OMARCHY_PATH/logo.txt" "$HOME/.config/omarchy/branding/screensaver.txt"
+}
+
+step "Remove web app launchers" remove_launchers
+step "Remove bloat packages" drop_packages
+step "Neovim config" omarchy-setup-beararchy-nvim
+step "Claude Code CLI" install_claude
+step "Hermes (desktop and CLI)" install_hermes
+step "Mistral Vibe CLI" install_vibe
+step "Ollama" install_ollama
+step "Zed" install_zed
+step "Zen" install_zen
+step "Herdr Desktop" install_herdr_app
+step "Default editor: Zed" omarchy-default-editor zed
+step "Default browser: Zen" omarchy-default-browser zen
+step "Dock pins" clean_dock_pins
+step "Branding" set_branding
+
+if (( ${#failed[@]} > 0 )); then
+  echo -e "\nBeararchy setup finished with failed steps: ${failed[*]}" >&2
+  echo "Re-run: omarchy-setup-beararchy" >&2
+  exit 1
+fi
+
+echo -e "\nBeararchy setup complete."

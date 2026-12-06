@@ -1,0 +1,7 @@
+#!/bin/bash
+
+# omarchy:summary=Focus the Herdr desktop app, or launch it
+
+# Matches the window class or title. Verify the real class once with
+# `hyprctl clients -j | jq -r '.[].class'` while the app is open.
+exec omarchy-launch-or-focus herdr "setsid uwsm-app -- $HOME/.local/bin/herdr-app"
