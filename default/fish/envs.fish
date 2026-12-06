@@ -4,9 +4,9 @@
 
 # Editor used by CLI
 if not set -q EDITOR
-  set -gx EDITOR omarchy-launch-editor --inline
+  set -gx EDITOR "omarchy-launch-editor --inline"
 end
-set -gx SUDO_EDITOR $EDITOR
+set -gx SUDO_EDITOR "$EDITOR"
 
 # Used by terminal programs (like gh) to open URLs detached from the terminal
 # process tree. Shell-scoped on purpose: exporting BROWSER session-wide makes
