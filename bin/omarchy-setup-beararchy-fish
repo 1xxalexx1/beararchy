@@ -41,7 +41,9 @@ if [[ $current_shell == "$fish_bin" ]]; then
   exit 0
 fi
 
-if ! chsh -s "$fish_bin"; then
+# chsh asks for a password through PAM, which would hang inside an update
+# migration; sudo works without a prompt on Omarchy (docs/passwordless-sudo.md).
+if ! { sudo -n chsh -s "$fish_bin" "$(id -un)" 2>/dev/null || chsh -s "$fish_bin"; }; then
   echo "Could not set the login shell to fish; run manually: chsh -s $fish_bin"
   exit 0
 fi
