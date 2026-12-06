@@ -1,0 +1,60 @@
+name: CLI script lint
+
+# ./test/cli needs a real Omarchy install: upstream runs it inside the Omarchy
+# test VM (see .github/workflows/test.yml and test/ci-vm), and nothing here
+# guarantees the scripts' system dependencies exist on a plain GitHub runner.
+# So this workflow only lints: bash -n over every bash script in bin/, plus
+# shellcheck when the runner has it. Findings are reported but only syntax
+# errors fail the run.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cli-lint-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: bash -n over bin/
+        run: |
+          set -euo pipefail
+          status=0
+          for script in bin/*; do
+            [[ -f $script ]] || continue
+            [[ $(head -1 "$script") == '#!/bin/bash' ]] || continue
+            bash -n "$script" || { echo "::error::bash -n failed: $script"; status=1; }
+          done
+          exit $status
+
+      - name: shellcheck (advisory)
+        run: |
+          set -euo pipefail
+          if ! command -v shellcheck >/dev/null; then
+            echo "shellcheck is not available on this runner; skipped."
+            exit 0
+          fi
+          # Advisory only: upstream's bin/ is not shellcheck-clean, so findings
+          # are printed but do not fail the run.
+          found=0
+          for script in bin/*; do
+            [[ -f $script ]] || continue
+            [[ $(head -1 "$script") == '#!/bin/bash' ]] || continue
+            shellcheck "$script" || found=1
+          done
+          if (( found )); then
+            echo "::notice::shellcheck reported findings above (advisory)"
+          fi
