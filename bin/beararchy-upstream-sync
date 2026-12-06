@@ -1,0 +1,104 @@
+#!/bin/bash
+
+# omarchy:summary=Fetch upstream Omarchy, report what changed since the last sync, and check fork removals held
+# omarchy:hidden=true
+
+# Beararchy has no shared history with upstream (the fork was squashed), so
+# upstream changes are read in a scratch worktree and cherry-picked by hand.
+# This script only fetches and reports: it never merges, never changes the
+# current branch, and never pushes. See docs/upstream-sync.md.
+
+set -euo pipefail
+
+remote=upstream
+branch=quattro
+root=$(git rev-parse --show-toplevel)
+sync_file=$root/.upstream-sync-commit
+
+if [[ ! -s $sync_file ]]; then
+  echo "Missing or empty $sync_file: the last synced upstream commit." >&2
+  echo "It starts at 45d2137 (the import commit)." >&2
+  exit 1
+fi
+last=$(head -n1 "$sync_file")
+
+if ! git remote get-url "$remote" >/dev/null 2>&1; then
+  echo "No '$remote' remote. Add it: git remote add upstream https://github.com/omacom/omarchy.git" >&2
+  exit 1
+fi
+
+echo "Fetching $remote $branch..."
+git fetch "$remote" "$branch"
+head_commit=$(git rev-parse "$remote/$branch")
+
+if [[ ${1:-} == "--mark-synced" ]]; then
+  printf '%s\n' "$head_commit" >"$sync_file"
+  echo "Marked $head_commit as synced in $sync_file"
+  echo "Run this only after the upstream changes have actually been merged or cherry-picked."
+  exit 0
+fi
+
+echo
+echo "Last synced: $last"
+echo "Upstream $remote/$branch is at: $head_commit"
+echo
+echo "Upstream commits since the last sync:"
+git log --oneline "$last..$head_commit" || true
+echo
+echo "Changed files (stat):"
+git diff --stat "$last" "$head_commit" | tail -20
+
+worktree=$(mktemp -d "${TMPDIR:-/tmp}/beararchy-upstream.XXXXXX")
+git worktree add --detach "$worktree" "$head_commit" >/dev/null
+cleanup() { git worktree remove --force "$worktree" >/dev/null 2>&1 || true; }
+trap cleanup EXIT
+
+echo
+echo "Checking that Beararchy's removals did not come back upstream..."
+problems=0
+
+returned_packages=$(git -C "$worktree" grep -n -E \
+  '^(aether|cliamp|libreoffice-fresh|pinta|obsidian|omacut|monologue|omacalc|omawrite|hype|signed|fantasi|flowtunes|google-chrome|omarchy-nvim)$' \
+  -- install/ || true)
+if [[ -n $returned_packages ]]; then
+  echo "Removed packages are back in upstream's install lists:"
+  echo "$returned_packages"
+  problems=1
+fi
+
+for launcher in Amap Basecamp Bilibili ChatGPT DeepSeek Discord \
+  "Google Contacts" "Google Maps" "Google Messages" "Google Photos" \
+  HEY Netflix Qwen Spotify Weibo WhatsApp X YouTube Zoom; do
+  if [[ -e $worktree/applications/$launcher.desktop ]]; then
+    echo "Removed web-app launcher is back upstream: applications/$launcher.desktop"
+    problems=1
+  fi
+done
+
+for script in omarchy-webapp-handler-hey omarchy-webapp-handler-zoom \
+  omarchy-install-cli-basecamp omarchy-install-cli-hey \
+  omarchy-default-browser-offer-chrome omarchy-default-browser-switch-to-chrome; do
+  if [[ -e $worktree/bin/$script ]]; then
+    echo "Removed script is back upstream: bin/$script"
+    problems=1
+  fi
+done
+
+returned_chrome=$(git -C "$worktree" grep -n -E 'basecamp|app\.hey\.com' \
+  -- default/omarchy/omarchy-menu.jsonc default/hypr/bindings default/applications/mimeapps.list || true)
+if [[ -n $returned_chrome ]]; then
+  echo "Removed Basecamp/HEY references are back in upstream's menus, bindings or mimeapps:"
+  echo "$returned_chrome"
+  problems=1
+fi
+
+if (( problems )); then
+  echo
+  echo "Upstream re-added removed things: resolve those conflicts when you cherry-pick or merge."
+  exit 1
+fi
+
+echo "Nothing removed has come back upstream."
+echo
+echo "Inspect the changes in the worktree: $worktree"
+echo "(It is removed when this script exits; cherry-pick with: git cherry-pick <commit> after git fetch upstream $branch.)"
