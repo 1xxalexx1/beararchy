@@ -100,5 +100,4 @@ fi
 
 echo "Nothing removed has come back upstream."
 echo
-echo "Inspect the changes in the worktree: $worktree"
-echo "(It is removed when this script exits; cherry-pick with: git cherry-pick <commit> after git fetch upstream $branch.)"
+echo "To take a change: git cherry-pick <commit> (upstream/$branch is already fetched), then run this script with --mark-synced."
