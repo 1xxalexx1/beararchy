@@ -1,0 +1,49 @@
+#!/bin/bash
+
+# omarchy:summary=Install the Beararchy fish layer and set fish as the login shell
+# omarchy:hidden=true
+
+set -euo pipefail
+
+target="$HOME/.config/fish/conf.d/omarchy.fish"
+content='set -q OMARCHY_PATH; or set -gx OMARCHY_PATH /usr/share/omarchy
+source $OMARCHY_PATH/default/fish/rc.fish
+'
+
+mkdir -p "$(dirname "$target")"
+# $(<file) strips trailing newlines, so compare against content without its last one
+if [[ ! -f $target ]] || [[ $(<"$target") != "${content%$'\n'}" ]]; then
+  if [[ -f $target ]]; then
+    backup="$target.backup.$(date +%Y%m%d-%H%M%S)"
+    echo "Backing up existing $target to $backup"
+    cp "$target" "$backup"
+  fi
+  printf '%s' "$content" >"$target"
+fi
+
+# Login shell: only touch it when fish is installed, trusted by /etc/shells,
+# and not already the current shell. Never fail the setup run over chsh.
+if ! fish_bin=$(command -v fish); then
+  echo "fish is not installed; login shell left unchanged"
+  exit 0
+fi
+
+if ! grep -qx "$fish_bin" /etc/shells 2>/dev/null; then
+  echo "$fish_bin is not in /etc/shells; login shell left unchanged"
+  echo "Add it with: echo $fish_bin | sudo tee -a /etc/shells"
+  exit 0
+fi
+
+current_shell=$(getent passwd "$(id -un)" 2>/dev/null | cut -d: -f7)
+[[ -n $current_shell ]] || current_shell="${SHELL:-}"
+if [[ $current_shell == "$fish_bin" ]]; then
+  echo "Login shell is already $fish_bin"
+  exit 0
+fi
+
+if ! chsh -s "$fish_bin"; then
+  echo "Could not set the login shell to fish; run manually: chsh -s $fish_bin"
+  exit 0
+fi
+
+echo "Login shell set to $fish_bin"
