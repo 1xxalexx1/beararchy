@@ -1,0 +1,59 @@
+# A small Beararchy profile: a starting point, not a prescription.
+# Copy it, edit it, or include it from a machine file and override there.
+# Everything here is optional; delete what you do not want managed.
+#
+# A profile used through include does not need version or name; a file
+# you run directly with `bearconfig apply` needs `version = 1`.
+
+version = 1
+name = "example"
+
+# Packages you always want. Nothing is ever removed just because it is
+# missing from this file; only names under `remove` are removed.
+[packages]
+native = [
+  "fd",
+  "ripgrep",
+  "jq",
+  "bat",
+]
+aur = ["zen-browser-bin"]
+remove = ["pinta"]
+
+# The defaults Beararchy ships with, made explicit.
+[defaults]
+browser = "zen"
+editor = "zed"
+terminal = "foot"
+shell = "fish"
+
+[theme]
+name = "gruvbox"
+
+[system]
+timezone = "Europe/Bratislava"
+locale = "en_US.UTF-8"
+# keyboard has no non-interactive omarchy helper; it is reported as
+# unsupported here and skipped. Set your layout from the menu instead.
+
+[services]
+enable = ["docker.service"]
+disable = ["cups.service"]
+user_enable = []
+
+[tools]
+install = ["claude", "vibe", "ollama"]
+
+[git]
+name = "Your Name"
+email = "you@example.com"
+
+# Dotfiles ship beside the profile: for machine.toml the sources live in
+# machine.files/. Keep small config here; a whole editor config belongs in
+# its own file you capture with `bearconfig capture --dotfiles`.
+[dotfiles]
+"~/.config/fish/conf.d/mine.fish" = { source = "fish/mine.fish" }
+
+# Only ever run with: bearconfig apply <file> --allow-hooks
+[hooks]
+post = []
