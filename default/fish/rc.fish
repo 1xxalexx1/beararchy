@@ -16,7 +16,9 @@ if status is-interactive
   source $OMARCHY_PATH/default/fish/init.fish
 end
 
-# Completions are loaded lazily by fish, one file per command from the
-# completions/ dir, so they are not sourced here. Appended, so the user's own
-# completions keep priority.
-set -p fish_complete_path $OMARCHY_PATH/default/fish
+# Completions are loaded lazily by fish, one file per command, so they are
+# not sourced here. fish_complete_path entries are the completion dirs
+# themselves; appended, so the user's own completions keep priority. (-g: a
+# bare set inside a sourced file is scoped to the source call and would be
+# discarded.)
+set -g -a fish_complete_path $OMARCHY_PATH/default/fish/completions
