@@ -21,8 +21,9 @@ set -gx MANROFFOPT -c
 set -gx MANPAGER "sh -c 'col -bx | bat -l man -p'"
 
 # /etc/omarchy.conf is written by omarchy-dev-link and reset by
-# omarchy-dev-unlink. When absent, force the packaged default instead of
-# preserving a stale inherited value.
+# omarchy-dev-unlink. When absent, keep an inherited OMARCHY_PATH (the conf.d
+# drop-in already defaults it to /usr/share/omarchy; bash clobbers it here, but
+# fish honours what the session started with) instead of a stale one.
 if test -f /etc/omarchy.conf
   while read -l line
     if string match -qr '^[A-Za-z_][A-Za-z0-9_]*=' -- $line
@@ -32,8 +33,6 @@ if test -f /etc/omarchy.conf
     end
   end </etc/omarchy.conf
   set -q OMARCHY_PATH; or set -gx OMARCHY_PATH /usr/share/omarchy
-else
-  set -gx OMARCHY_PATH /usr/share/omarchy
 end
 
 # Only prepend in dev-link mode. On a production install, the binaries are
