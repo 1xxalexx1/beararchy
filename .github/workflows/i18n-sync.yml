@@ -26,9 +26,9 @@ on:
       - 'bin/**'
       - 'install/**'
   workflow_dispatch:
-  schedule:
-    # Retry unfinished translations without delaying English.
-    - cron: '41 3 * * *'
+  # Beararchy: upstream's translation retry cron disabled in this fork.
+  # schedule:
+  #   - cron: '41 3 * * *'
 
 permissions:
   contents: read
