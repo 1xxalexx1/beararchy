@@ -77,6 +77,7 @@ set_branding() {
 step "Remove web app launchers" remove_launchers
 step "Remove bloat packages" drop_packages
 step "Neovim config" omarchy-setup-beararchy-nvim
+step "Fish shell" omarchy-setup-beararchy-fish
 step "Claude Code CLI" install_claude
 step "Hermes (desktop and CLI)" install_hermes
 step "Mistral Vibe CLI" install_vibe
