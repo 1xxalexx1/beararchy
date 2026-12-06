@@ -269,6 +269,297 @@ def emit_toml(config, header=None):
     return "\n".join(lines) + "\n"
 
 
+# --- command execution -------------------------------------------------------
+
+
+class RunResult:
+    def __init__(self, rc, stdout, stderr):
+        self.rc = rc
+        self.stdout = stdout
+        self.stderr = stderr
+
+
+class Runner:
+    """The one place a command is executed; tests swap in a recorder."""
+
+    def run(self, argv, input_text=None, env=None):
+        proc = subprocess.run(argv, input=input_text, text=True, capture_output=True, env=env)
+        return RunResult(proc.returncode, proc.stdout, proc.stderr)
+
+
+RUNNER = Runner()
+
+
+def run(argv, input_text=None, env=None):
+    return RUNNER.run(list(argv), input_text=input_text, env=env)
+
+
+# --- machine state ------------------------------------------------------------
+
+
+class State:
+    """Every read of machine state; the tests subclass this with a fake."""
+
+    def __init__(self, home=None):
+        self.home = Path(home or os.path.expanduser("~"))
+
+    def helper_available(self, name):
+        return shutil.which(name) is not None
+
+    def cmd_present(self, name):
+        return shutil.which(name) is not None
+
+    def _read(self, argv):
+        """Run a read-only query; None when the command is missing or fails."""
+        if not self.helper_available(argv[0]):
+            return None
+        result = run(argv)
+        if result.rc != 0:
+            return None
+        return result.stdout.strip()
+
+    def package_present(self, name):
+        if not self.helper_available("omarchy-pkg-present"):
+            return None
+        return run(["omarchy-pkg-present", name]).rc == 0
+
+    def native_packages(self):
+        output = self._read(["pacman", "-Qqen"])
+        return set(output.split()) if output is not None else None
+
+    def foreign_packages(self):
+        output = self._read(["pacman", "-Qqem"])
+        return set(output.split()) if output is not None else None
+
+    def default_browser(self):
+        return self._read(["omarchy-default-browser"])
+
+    def default_editor(self):
+        return self._read(["omarchy-default-editor"])
+
+    def default_terminal(self):
+        return self._read(["omarchy-default-terminal"])
+
+    def login_shell(self):
+        import pwd
+
+        try:
+            shell = pwd.getpwuid(os.getuid()).pw_shell
+        except KeyError:
+            shell = os.environ.get("SHELL", "")
+        return Path(shell).name if shell else ""
+
+    def current_theme(self):
+        return self._read(["omarchy-theme-current"])
+
+    def timezone(self):
+        return self._read(["timedatectl", "show", "-p", "Timezone", "--value"])
+
+    def locale(self):
+        return self._read(["omarchy-language", "locale"])
+
+    def locale_registry(self):
+        """Map each known locale to the (code, helper) that sets it.
+
+        omarchy-language and omarchy-region-formats take a registry code, not
+        a locale string, so a configured locale is looked up the other way
+        round in the registries those helpers read.
+        """
+        root = Path(os.environ.get("OMARCHY_PATH") or "/usr/share/omarchy")
+        registry = {}
+        for filename, helper in (
+            ("default/i18n/locales.json", "omarchy-language"),
+            ("default/i18n/regions.json", "omarchy-region-formats"),
+        ):
+            path = root / filename
+            try:
+                with open(path, encoding="utf-8") as fh:
+                    entries = json.load(fh)
+            except (OSError, ValueError):
+                return None
+            for code, entry in entries.items():
+                locale = entry.get("locale")
+                if locale and locale not in registry:
+                    registry[locale] = (code, helper)
+        return registry or None
+
+
+# --- plan ---------------------------------------------------------------------
+
+
+class Action:
+    """One planned change: a command to run, or a filesystem operation."""
+
+    def __init__(self, section, text, argv=None, fs=None, needs_sudo=False, hook=False):
+        self.section = section
+        self.text = text
+        self.argv = argv
+        self.fs = fs
+        self.needs_sudo = needs_sudo
+        self.hook = hook
+
+
+class Context:
+    """Where the config lives; dotfile sources resolve against files_dir."""
+
+    def __init__(self, config_path):
+        self.config_path = Path(config_path)
+        self.files_dir = self.config_path.parent / (self.config_path.stem + ".files")
+
+    def expand(self, path):
+        if path.startswith("~"):
+            return Path(path).expanduser()
+        return Path(path)
+
+
+def _unsupported(notes, missing):
+    if missing:
+        notes.append("unsupported here: " + ", ".join(sorted(set(missing))) + " not found")
+
+
+def plan_packages(section, state, ctx):
+    actions, notes, missing = [], [], []
+
+    def present(pkg):
+        result = state.package_present(pkg)
+        if result is None:
+            missing.append("omarchy-pkg-present")
+            return None
+        return result
+
+    for pkg in section.get("native", []):
+        if present(pkg) is False:
+            actions.append(Action("packages", f"+ {pkg} (native)", argv=["omarchy-pkg-add", pkg], needs_sudo=True))
+    for pkg in section.get("aur", []):
+        if present(pkg) is False:
+            actions.append(Action("packages", f"+ {pkg} (aur)", argv=["omarchy-pkg-aur-add", pkg], needs_sudo=True))
+    # Only packages named in remove are ever removed; nothing is removed for
+    # being absent from the file.
+    for pkg in section.get("remove", []):
+        if present(pkg) is True:
+            actions.append(Action("packages", f"- {pkg}", argv=["omarchy-pkg-drop", pkg], needs_sudo=True))
+    _unsupported(notes, missing)
+    return actions, notes
+
+
+def plan_defaults(section, state, ctx):
+    actions, notes, missing = [], [], []
+    readers = (("browser", state.default_browser, "omarchy-default-browser"),
+               ("editor", state.default_editor, "omarchy-default-editor"),
+               ("terminal", state.default_terminal, "omarchy-default-terminal"))
+    for key, reader, helper in readers:
+        if key not in section:
+            continue
+        current = reader()
+        if current is None:
+            missing.append(helper)
+            continue
+        if current != section[key]:
+            actions.append(Action("defaults", f"{key}: {section[key]} (currently {current or 'unset'})", argv=[helper, section[key]]))
+    if section.get("shell"):
+        wanted = section["shell"]
+        if wanted != "fish":
+            notes.append(f"unsupported here: shell {wanted} (only fish has a setup helper, omarchy-setup-beararchy-fish)")
+        elif not state.helper_available("omarchy-setup-beararchy-fish"):
+            missing.append("omarchy-setup-beararchy-fish")
+        else:
+            current = state.login_shell()
+            if current != wanted:
+                actions.append(Action("defaults", f"shell: {wanted} (currently {current or 'unknown'})", argv=["omarchy-setup-beararchy-fish"]))
+    _unsupported(notes, missing)
+    return actions, notes
+
+
+def plan_theme(section, state, ctx):
+    actions, notes, missing = [], [], []
+    wanted = section["name"]
+    if not state.helper_available("omarchy-theme-set"):
+        missing.append("omarchy-theme-set")
+    current = state.current_theme()
+    if current is None:
+        missing.append("omarchy-theme-current")
+    elif current.lower().replace(" ", "-") != wanted.lower().replace(" ", "-") and state.helper_available("omarchy-theme-set"):
+        actions.append(Action("theme", f"theme: {wanted} (currently {current})", argv=["omarchy-theme-set", wanted]))
+    _unsupported(notes, missing)
+    return actions, notes
+
+
+def plan_system(section, state, ctx):
+    actions, notes, missing = [], [], []
+    if section.get("timezone"):
+        wanted = section["timezone"]
+        current = state.timezone()
+        if current is None:
+            missing.append("timedatectl")
+        elif current != wanted:
+            actions.append(Action("system", f"timezone: {wanted} (currently {current})", argv=["sudo", "timedatectl", "set-timezone", wanted], needs_sudo=True))
+    if section.get("locale"):
+        wanted = section["locale"]
+        registry = state.locale_registry()
+        if registry is None:
+            missing.append("locale registry ($OMARCHY_PATH/default/i18n)")
+        elif wanted not in registry:
+            notes.append(f"unsupported here: locale {wanted} is not in the locale registry")
+        else:
+            code, helper = registry[wanted]
+            current = state.locale()
+            if current is None:
+                missing.append("omarchy-language")
+            elif current != wanted:
+                actions.append(Action("system", f"locale: {wanted} (currently {current})", argv=[helper, code], needs_sudo=True))
+    if section.get("keyboard"):
+        # omarchy-setup-keyboard is an interactive menu; there is no helper
+        # that takes a layout name, so the key is reported and skipped.
+        notes.append("unsupported here: keyboard (no non-interactive omarchy helper)")
+    _unsupported(notes, missing)
+    return actions, notes
+
+
+PLAN_HANDLERS = {
+    "packages": plan_packages,
+    "defaults": plan_defaults,
+    "theme": plan_theme,
+    "system": plan_system,
+}
+
+
+def build_plan(config, state, ctx, only=None):
+    """Ask each section handler what it would change, in canonical order."""
+    actions, notes = [], []
+    for section in SECTIONS:
+        if only and section not in only:
+            continue
+        data = config.get(section)
+        if not data:
+            continue
+        handler = PLAN_HANDLERS.get(section)
+        if not handler:
+            continue
+        section_actions, section_notes = handler(data, state, ctx)
+        actions.extend(section_actions)
+        notes.extend((section, note) for note in section_notes)
+    return actions, notes
+
+
+def render_plan(actions, notes, config, path):
+    """The plan a human reads before anything runs."""
+    by_section = {}
+    for action in actions:
+        by_section.setdefault(action.section, []).append(action.text)
+    for section, note in notes:
+        by_section.setdefault(section, []).append(note)
+    if not by_section:
+        return ""
+    lines = [f"Plan for {config.get('name') or Path(path).name} (from {path}):", ""]
+    for section in SECTIONS:
+        entries = by_section.get(section)
+        if not entries:
+            continue
+        lines.append(f"{section}:")
+        lines.extend(f"  {entry}" for entry in entries)
+    return "\n".join(lines) + "\n"
+
+
 # --- check command ------------------------------------------------------------
 
 
