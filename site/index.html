@@ -1,124 +1,162 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="beararchy">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Beararchy</title>
-  <meta name="description" content="Beararchy is a bear-flavoured, de-bloated fork of Omarchy, the Arch + Hyprland distribution by DHH.">
-  <meta name="color-scheme" content="dark">
-  <meta name="theme-color" content="#1a120b">
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%276%27 fill=%27%23f0a93a%27/%3E%3Ctext x=%2716%27 y=%2723%27 font-size=%2720%27 text-anchor=%27middle%27 font-family=%27monospace%27 font-weight=%27bold%27 fill=%27%231c1109%27%3EB%3C/text%3E%3C/svg%3E">
-  <link rel="stylesheet" href="style.css">
+  <title>Beararchy: Beautiful, fun &amp; agentic Linux. Not by DHH.</title>
+  <meta name="description" content="Beararchy is a personal fork of Omarchy with the web apps, the Basecamp and HEY tie-ins, and most preinstalled apps removed. Same base, more choice.">
+  <meta name="theme-color" content="#121b14">
+  <script>
+    // Set the saved theme before first paint so there is no flash.
+    (function () {
+      var t = 'beararchy'
+      try {
+        var s = localStorage.getItem('beararchy-site-theme')
+        if (/^[a-z0-9-]+$/.test(s || '')) t = s
+        var m = localStorage.getItem('beararchy-site-motion')
+        if (m === 'on' || m === 'off') document.documentElement.dataset.motion = m
+      } catch (e) {}
+      document.documentElement.dataset.theme = t
+    })()
+  </script>
+  <link rel="stylesheet" href="themes.css">
+  <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <a class="skip-link" href="#main">Skip to content</a>
+  <div id="page">
+    <a class="skip-link" href="#main">Skip to content</a>
 
-  <header class="site-header">
-    <div class="wrap header-inner">
-      <a class="brand" href="#top" aria-label="Beararchy home">
-        <pre class="brand-bear" aria-hidden="true">    .--.              .--.
-   : (\ ". _......_ ." /) :
-    '.    `        `    .'
-     /'   _        _   `\
-    /     0}      {0     \
-   |       /      \       |
-   |     /'        `\     |
-    \   | .  .==.  . |   /
-     '._ \.' \__/ './ _.'
-     /  ``'._-''-_.'``  \</pre>
-        <span class="brand-name">Beararchy</span>
-      </a>
-      <nav aria-label="Main">
-        <ul class="nav-list">
-          <li><a href="#about">About</a></li>
-          <li><a href="#changes">Changes</a></li>
-          <li><a href="#install">Install</a></li>
-          <li><a href="#repos">Repos</a></li>
-        </ul>
-      </nav>
-    </div>
-  </header>
-
-  <main id="main">
-    <section class="hero" id="top" aria-labelledby="hero-title">
-      <div class="wrap">
-        <p class="eyebrow">Omarchy, de-bloated, with a bear</p>
-        <h1 id="hero-title">Beararchy</h1>
-        <p class="lead">A bear-flavoured, de-bloated fork of Omarchy, the Arch + Hyprland distribution by DHH. No web-app launchers, no Basecamp or HEY, and bear branding.</p>
-        <div class="hero-actions">
-          <a class="button" href="#install">How to install</a>
-          <a class="button button-ghost" href="https://github.com/1xxalexx1/beararchy">Source on GitHub</a>
+    <header class="site-nav" data-nav data-nav-blend>
+      <div class="nav-inner">
+        <a class="nav-mark" href="#top" aria-label="Beararchy home">
+          <!--mark--><svg viewBox="0 0 15 15" width="24" height="24" aria-hidden="true" shape-rendering="crispEdges"><path fill="currentColor" d="M2 0h2v1h-2zM11 0h2v1h-2zM1 1h4v1h-4zM10 1h4v1h-4zM1 2h13v1h-13zM0 3h15v1h-15zM0 4h15v1h-15zM0 5h4v1h-4zM5 5h5v1h-5zM11 5h4v1h-4zM0 6h4v1h-4zM5 6h5v1h-5zM11 6h4v1h-4zM0 7h15v1h-15zM0 8h6v1h-6zM9 8h6v1h-6zM0 9h5v1h-5zM6 9h3v1h-3zM10 9h5v1h-5zM0 10h5v1h-5zM6 10h3v1h-3zM10 10h5v1h-5zM0 11h6v1h-6zM9 11h6v1h-6zM1 12h13v1h-13zM2 13h11v1h-11zM4 14h7v1h-7z"/></svg><!--/mark-->
+        </a>
+        <nav class="nav-links" aria-label="Primary">
+          <a href="#differences">Differences</a>
+          <a href="#themes">Themes</a>
+          <a href="#install">Install</a>
+          <a href="https://omarchy.org" rel="noopener">Omarchy</a>
+        </nav>
+        <div class="nav-right">
+          <button class="nav-btn" type="button" data-open-palette aria-label="Search (press slash)">
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M15 15l5.5 5.5" stroke="currentColor" stroke-width="1.8" fill="none"/></svg>
+          </button>
+          <button class="nav-btn" type="button" data-open-picker aria-label="Theme picker (press T)">
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M12 3a9 9 0 1 0 0 18c1.1 0 1.7-.8 1.7-1.6 0-.5-.2-.8-.4-1.1-.3-.3-.4-.6-.4-1 0-.8.7-1.5 1.6-1.5H16a5 5 0 0 0 5-5c0-4-4-7.8-9-7.8zM7 12.5a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm3-4a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm5 0a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3z"/></svg>
+          </button>
+          <a class="nav-btn nav-gh" href="https://github.com/omacom/omarchy" rel="noopener" aria-label="Upstream Omarchy on GitHub">
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M12 2a10 10 0 0 0-3.2 19.5c.5.1.7-.2.7-.5v-1.8c-2.8.6-3.4-1.2-3.4-1.2-.5-1.2-1.1-1.5-1.1-1.5-.9-.6.1-.6.1-.6 1 .1 1.5 1 1.5 1 .9 1.5 2.4 1.1 2.9.8.1-.7.4-1.1.7-1.4-2.2-.3-4.6-1.1-4.6-4.9 0-1.1.4-2 1-2.7-.1-.3-.4-1.3.1-2.6 0 0 .8-.3 2.7 1a9.3 9.3 0 0 1 5 0c1.9-1.3 2.7-1 2.7-1 .5 1.3.2 2.3.1 2.6.6.7 1 1.6 1 2.7 0 3.8-2.3 4.6-4.6 4.9.4.3.7.9.7 1.9V21c0 .3.2.6.7.5A10 10 0 0 0 12 2z"/></svg>
+          </a>
+          <a class="nav-cta" href="#install">Install</a>
+          <button class="nav-btn nav-toggle" type="button" data-nav-toggle aria-expanded="false" aria-controls="nav-menu" aria-label="Menu">
+            <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" stroke-width="2" fill="none"/></svg>
+          </button>
         </div>
       </div>
-    </section>
+      <nav class="nav-menu" id="nav-menu" aria-label="Menu">
+        <a href="#differences">Differences</a>
+        <a href="#themes">Themes</a>
+        <a href="#install">Install</a>
+        <a href="https://omarchy.org" rel="noopener">Omarchy</a>
+      </nav>
+    </header>
 
-    <section class="content" id="about" aria-labelledby="about-title">
-      <div class="wrap">
-        <h2 id="about-title">What it is</h2>
-        <p>Beararchy is a fork of <a href="https://omarchy.org">Omarchy</a>, the Arch + Hyprland distribution by DHH. The upstream project is <a href="https://github.com/omacom/omarchy">omacom/omarchy</a>, released under the MIT License. Beararchy keeps that base and trims it down, then adds the bear branding.</p>
-      </div>
-    </section>
+    <main id="main">
+      <section class="hero hero-intro" id="top" data-hero data-hero-sentinel>
+        <div class="hero-body">
+          <a class="pill" href="#differences" data-px-snap data-hero-stagger style="--stagger:0">Preinstalls gone, web apps gone, Chrome gone. Zen, Zed and Herdr in. <span aria-hidden="true">&rarr;</span></a>
 
-    <section class="content" id="changes" aria-labelledby="changes-title">
-      <div class="wrap">
-        <h2 id="changes-title">What is removed and changed</h2>
-        <ul class="feature-list">
-          <li>
-            <h3>No web-app launchers</h3>
-            <p>The web apps are gone from the desktop.</p>
-          </li>
-          <li>
-            <h3>No Basecamp or HEY</h3>
-            <p>The Basecamp and HEY tie-ins are removed.</p>
-          </li>
-          <li>
-            <h3>Zen is the default browser</h3>
-            <p>Zen is the default browser instead of Chrome.</p>
-          </li>
-          <li>
-            <h3>Herdr Desktop on SUPER+RETURN</h3>
-            <p>SUPER+RETURN opens Herdr Desktop.</p>
-          </li>
-          <li>
-            <h3>Neovim config with theme sync</h3>
-            <p>A ready Neovim config that follows the system theme.</p>
-          </li>
-          <li>
-            <h3>Bear branding</h3>
-            <p>The name and the bear art replace the Omarchy branding in the About screen and text; some upstream artwork is still unchanged.</p>
-          </li>
-        </ul>
-      </div>
-    </section>
+          <div class="wordmark" data-hero-wordmark role="img" aria-label="Beararchy"></div>
 
-    <section class="content" id="install" aria-labelledby="install-title">
-      <div class="wrap">
-        <h2 id="install-title">How to install</h2>
-        <p>Install Beararchy with the Beararchy ISO, then follow the project README for the rest.</p>
-        <ol class="steps">
-          <li>Get the ISO from <a href="https://github.com/1xxalexx1/beararchy-iso">1xxalexx1/beararchy-iso</a>.</li>
-          <li>Install it onto your machine.</li>
-          <li>Read the <a href="https://github.com/1xxalexx1/beararchy">beararchy</a> README for the details.</li>
-        </ol>
-      </div>
-    </section>
+          <div class="hero-copy">
+            <h1 data-hero-stagger style="--stagger:1"><span class="sr-only">Beararchy: </span>Beautiful, fun &amp; agentic Linux.<br>Not by DHH.</h1>
+            <p class="lede" data-hero-stagger style="--stagger:2">Omarchy's base with the defaults changed. Fewer apps you did not ask for, and more choice about what you run.</p>
+            <p class="sub" data-hero-stagger style="--stagger:2">The malleable OS for the people who would rather choose.</p>
+            <div class="actions" data-hero-stagger style="--stagger:3">
+              <a class="btn btn-primary" href="#install" data-px-snap>Install Beararchy</a>
+              <a class="btn btn-secondary" href="#differences" data-px-snap>See what changed</a>
+            </div>
+          </div>
+        </div>
+        <p class="hero-hint"><kbd>T</kbd> themes <span aria-hidden="true">&middot;</span> <kbd>/</kbd> search <span aria-hidden="true">&middot;</span> click or hold to stamp<span class="motion-note" data-motion-note hidden> <span aria-hidden="true">&middot;</span> ambient animation is off <button type="button" data-motion-on>turn it on</button></span></p>
+      </section>
 
-    <section class="content" id="repos" aria-labelledby="repos-title">
-      <div class="wrap">
-        <h2 id="repos-title">Repositories</h2>
-        <ul class="repo-list">
-          <li><a href="https://github.com/1xxalexx1/beararchy">1xxalexx1/beararchy</a>: the Beararchy source.</li>
-          <li><a href="https://github.com/1xxalexx1/beararchy-iso">1xxalexx1/beararchy-iso</a>: the installer ISO.</li>
-          <li><a href="https://github.com/omacom/omarchy">omacom/omarchy</a>: the upstream Omarchy project.</li>
-        </ul>
-      </div>
-    </section>
-  </main>
+      <section class="block" id="differences" aria-labelledby="diff-title">
+        <h2 id="diff-title" data-typed>What is different</h2>
+        <p class="block-intro">Upstream Omarchy ships these things. Beararchy does not.</p>
+        <dl class="diff-list">
+          <div>
+            <dt>No web apps</dt>
+            <dd>Spotify, Discord, WhatsApp, YouTube and the rest of the launchers are removed. The web-app tooling stays, so you can add your own.</dd>
+          </div>
+          <div>
+            <dt>No Basecamp or HEY</dt>
+            <dd>Launchers, CLIs, menu entries, mail handler and bindings are gone.</dd>
+          </div>
+          <div>
+            <dt>Fewer preinstalled apps</dt>
+            <dd>Aether, cliamp, LibreOffice, Pinta, Obsidian, omacut, monologue, omacalc, omawrite, hype, signed, fantasi and flowtunes are removed.</dd>
+          </div>
+          <div>
+            <dt>No Chrome</dt>
+            <dd>Zen is the default browser. Chrome is not installed and not offered.</dd>
+          </div>
+          <div>
+            <dt>Zed and Neovim</dt>
+            <dd>Zed is the default editor. Neovim stays as the terminal editor, with its own config and Omarchy theme sync.</dd>
+          </div>
+          <div>
+            <dt>Herdr on SUPER + RETURN</dt>
+            <dd>The key opens Herdr Desktop. foot stays the terminal that scripts and TUIs use, so nothing that calls it breaks.</dd>
+          </div>
+          <div>
+            <dt>AI tools preinstalled</dt>
+            <dd>Claude Code, Mistral Vibe, Hermes (desktop and CLI) and Ollama.</dd>
+          </div>
+          <div>
+            <dt>A bear, not a maze</dt>
+            <dd>The About art, the terminal wordmark and the icon are a bear and Beararchy now. Commands, paths and package names keep their omarchy names so updates still work.</dd>
+          </div>
+        </dl>
+      </section>
 
-  <footer class="site-footer">
-    <div class="wrap">
-      <p>Beararchy is built on <a href="https://github.com/omacom/omarchy">Omarchy</a> by DHH and the omacom contributors, MIT licensed upstream.</p>
-    </div>
-  </footer>
+      <section class="block" id="themes" aria-labelledby="themes-title">
+        <h2 id="themes-title">Themes</h2>
+        <p class="block-intro">Every theme in the repo runs this page too. Pick one below, press <kbd>T</kbd> for the picker, or open it from the toolbar.</p>
+        <div class="swatches" id="theme-swatches" role="group" aria-label="Site theme"></div>
+        <noscript><p class="note">Theme switching needs JavaScript.</p></noscript>
+        <p class="block-actions"><button class="btn btn-secondary" type="button" data-open-picker>Open theme picker</button></p>
+      </section>
+
+      <section class="block" id="install" aria-labelledby="install-title">
+        <h2 id="install-title">Install</h2>
+        <p class="block-intro">Beararchy runs through Omarchy's dev channel, on top of a stock Omarchy install. The ISO does not carry it yet.</p>
+        <div class="code-wrap">
+          <div class="code-bar">
+            <span>terminal</span>
+            <button class="copy" type="button" data-copy>Copy</button>
+          </div>
+          <pre class="code"><code data-typed data-copy-source>git clone --filter=blob:none https://github.com/1xxalexx1/beararchy.git ~/omarchy
+omarchy-channel-set dev
+omarchy update</code></pre>
+        </div>
+        <div class="sr-only" id="copy-status" aria-live="polite"></div>
+        <p class="note">The migration removes the packages and launchers listed above and installs the AI tools, Zed, Zen and Herdr Desktop. Run <code>omarchy-setup-beararchy</code> again if a step fails.</p>
+        <p class="note">Some of this has not run on a real Omarchy machine yet. The progress log says what is verified and what is not.</p>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <p>Beararchy is a personal fork of <a href="https://omarchy.org" rel="noopener">Omarchy</a>. It is not affiliated with DHH, Omarchy's sponsors, or the Omarchy project.</p>
+    </footer>
+  </div>
+
+  <script src="themes-data.js" defer></script>
+  <script src="wordmark-bitmap.js" defer></script>
+  <script src="js/theme.js" defer></script>
+  <script src="js/field.js" defer></script>
+  <script src="js/picker.js" defer></script>
+  <script src="js/palette.js" defer></script>
+  <script src="js/ui.js" defer></script>
 </body>
 </html>
