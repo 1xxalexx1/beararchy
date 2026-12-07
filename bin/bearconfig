@@ -34,7 +34,7 @@ from pathlib import Path
 
 VERSION_SUPPORTED = 1
 
-SECTIONS = ["packages", "defaults", "theme", "system", "services", "tools", "git", "dotfiles", "hooks"]
+SECTIONS = ["packages", "defaults", "theme", "system", "services", "tools", "models", "git", "dotfiles", "hooks"]
 
 SECTION_KEYS = {
     "packages": {"native": "strlist", "aur": "strlist", "remove": "strlist"},
@@ -43,6 +43,7 @@ SECTION_KEYS = {
     "system": {"timezone": "str", "locale": "str", "keyboard": "str"},
     "services": {"enable": "strlist", "disable": "strlist", "user_enable": "strlist"},
     "tools": {"install": "strlist"},
+    "models": {"use": "strlist"},
     "git": {"name": "str", "email": "str"},
     "hooks": {"post": "strlist"},
 }
@@ -52,6 +53,21 @@ DOTFILE_MODES = ("copy", "link")
 # The tools [tools].install knows how to install, mirroring the helpers
 # bin/omarchy-setup-beararchy uses. Anything else has no installer to call.
 TOOL_NAMES = ("claude", "vibe", "hermes", "ollama", "zed", "zen", "herdr-app")
+
+# The kinds omarchy models use best <kind> picks from, and the shape a local
+# model recipe name takes (the engine's recipes: qwen3.8-27b-gufo and friends).
+MODEL_KINDS = ("text", "image", "video", "music")
+BEST_ENTRIES = tuple(f"best:{kind}" for kind in MODEL_KINDS)
+MODEL_ENTRY_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
+
+
+def valid_model_entry(entry):
+    """True for a [models] use entry: best:<kind> or a recipe name."""
+    if entry.startswith("best:"):
+        return entry in BEST_ENTRIES
+    if entry == "best":  # the engine's own keyword; no recipe can be called this
+        return False
+    return bool(MODEL_ENTRY_RE.fullmatch(entry))
 
 
 class ConfigError(Exception):
@@ -108,6 +124,12 @@ def validate_section(section, data, where):
         unknown = [tool for tool in data.get("install", []) if tool not in TOOL_NAMES]
         if unknown:
             raise ConfigError(f"{where}: [tools] unknown tool: {', '.join(repr(u) for u in unknown)} (known: {', '.join(TOOL_NAMES)})")
+    if section == "models":
+        for entry in data.get("use", []):
+            if entry.startswith("best:") and entry not in BEST_ENTRIES:
+                raise ConfigError(f"{where}: [models] use: unknown kind in {entry!r} (kinds: {', '.join(MODEL_KINDS)})")
+            if not valid_model_entry(entry):
+                raise ConfigError(f"{where}: [models] use: {entry!r} must be best:<kind> ({', '.join(MODEL_KINDS)}) or a recipe name")
     return {k: v for k, v in data.items()}
 
 
@@ -1257,6 +1279,8 @@ def describe_config(config, path):
         lines.append(f"  services: {', '.join(parts)}")
     if "tools" in config:
         lines.append(f"  tools: {', '.join(config['tools'].get('install', []))}")
+    if "models" in config:
+        lines.append(f"  models: {', '.join(config['models'].get('use', []))}")
     if "git" in config:
         lines.append(f"  git: {', '.join(f'{key}={value}' for key, value in config['git'].items())}")
     if "dotfiles" in config:
