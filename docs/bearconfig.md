@@ -56,6 +56,10 @@ user_enable = ["foo.service"]   # systemctl --user
 [tools]                         # the installers omarchy-setup-beararchy uses
 install = ["claude", "vibe", "hermes", "ollama", "zed", "zen", "herdr-app"]
 
+[models]                        # local models, set up with omarchy models use
+use = ["best:text", "qwen3.8-27b-gufo"] # best:<kind> (text, image, video,
+                                # music) or an exact recipe name
+
 [git]
 name = "Your Name"
 email = "you@example.com"       # only these two keys; nothing credential-like
@@ -86,6 +90,7 @@ seven is an error too.
 | `services` | `enable`, `disable` | lists of system units | `sudo systemctl enable` / `disable` |
 | `services` | `user_enable` | list of user units | `systemctl --user enable` |
 | `tools` | `install` | list of: claude, vibe, hermes, ollama, zed, zen, herdr-app | the same installers `omarchy-setup-beararchy` calls |
+| `models` | `use` | list of `best:<kind>` (text, image, video, music) or recipe names | `omarchy models use <recipe> --detach`, only under `--yes` |
 | `git` | `name`, `email` | strings | `git config --global` |
 | `dotfiles` | `<dest>` = `{ source, mode }` | `source` inside `<file-stem>.files/` (or an absolute path); `mode` `copy` (default) or `link` | file copy or symlink, with backup |
 | `hooks` | `post` | list of shell commands | `bash -c`, only under `--allow-hooks` |
@@ -103,6 +108,28 @@ omit `version` and do not need a `name`. Merge rules:
 - `version`, `name` and `description` come only from the file being loaded.
 - A missing include, an include cycle, the same dotfile destination in two
   files, or a list-vs-scalar conflict between files is an error.
+
+## Models
+
+`[models]` makes the local models part of the file: `use` lists what should
+be set up, each entry either `best:<kind>` (kind one of text, image, video or
+music: whatever the engine recommends for this machine) or an exact recipe
+name, as `omarchy models list` prints them.
+
+- Planning reads `omarchy models status --json` and `list --json`: an entry
+  already set up is a no-op, and apply never removes weights. Removal is out
+  of scope; `omarchy models remove <recipe>` stays a manual command.
+- Setting a model up runs `omarchy models use <recipe> --detach`. It
+  downloads weights, so it only runs under `--yes`, and the plan lists the
+  download size when the catalog provides one.
+- An unknown recipe, one that does not fit this machine, or a `best:<kind>`
+  with no best recipe is reported as a failed step (exit 1), never silently
+  skipped.
+- `capture` records the recipes that are set up by their exact names, never
+  `best:`, and notes when `omarchy-models` is missing.
+
+`omarchy models fit` prints the catalog as a table -- which recipes fit, the
+best of each kind -- for picking a name by hand.
 
 ## Profiles
 
@@ -136,6 +163,7 @@ native = ["bottom"]   # added on top of the profile's list
 |---|---|
 | `base` | fish plus git, ripgrep, fd, bat, eza, zoxide, fzf, btop; no desktop choices |
 | `dev` | base plus docker (with buildx and compose), lazygit, mise, nvim, uv; installs nothing proprietary (`[tools]` stays empty) |
+| `local-ai` | base plus the best local text model for this machine (`best:text` picks it per machine) |
 | `minimal` | base and nothing else; its comments document building your own profile |
 | `server` | a headless Arch target: sshd, ufw, fail2ban, timesyncd, tmux; no desktop/theme/defaults sections |
 | `example` | a commented tour of every section; copy it or include it |
@@ -190,9 +218,12 @@ nothing is implemented here.
    reported and the rest still runs.
 4. Hooks never run without `--allow-hooks`; they are shown in the plan either
    way.
-5. `--dry-run` has zero side effects: no files written, no commands beyond
+5. A model setup only runs under `--yes` (it downloads weights over the
+   network); it is shown in the plan either way, and apply never removes a
+   model's weights.
+6. `--dry-run` has zero side effects: no files written, no commands beyond
    read-only queries.
-6. File paths: `~` expands to the invoking user's home; `..` escapes out of
+7. File paths: `~` expands to the invoking user's home; `..` escapes out of
    the `.files` directory are rejected at `check` time.
 
 ## Exit codes
