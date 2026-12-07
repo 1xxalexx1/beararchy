@@ -8,6 +8,8 @@ profile is just such a file: copy it, extend it with `include`, and share it.
     bearconfig apply machine.toml --dry-run # print the plan, change nothing
     bearconfig apply machine.toml --yes     # apply without asking
     bearconfig capture my-machine.toml      # write the machine to a file
+    bearconfig profiles                     # list shipped and user profiles
+    bearconfig check profile:dev            # a profile by name
 
 The script is `bin/bearconfig` (Python 3.11+, standard library only). It is
 not an `omarchy-*` helper: it drives the existing helpers
@@ -22,6 +24,7 @@ of guessing a command.
 ```toml
 version = 1
 name = "my-machine"            # label only
+description = "Office laptop" # optional; `bearconfig profiles` prints it
 include = ["profiles/web.toml"] # optional; see "Includes" below
 
 [packages]
@@ -89,34 +92,86 @@ seven is an error too.
 
 ## Includes
 
-`include` lists files relative to the file that names them. They are fragments:
-they may omit `version` and do not need a `name`. Merge rules:
+`include` lists files relative to the file that names them, or a named
+profile in the `profile:<name>` form (resolved like everywhere else: the
+user's directory first, then the shipped one). They are fragments: they may
+omit `version` and do not need a `name`. Merge rules:
 
 - Files merge in order: an earlier include is the base, a later include (and
   then the including file itself) overrides it.
 - Lists are unioned without duplicates; tables are merged key by key.
-- `version` and `name` come only from the file being loaded.
+- `version`, `name` and `description` come only from the file being loaded.
 - A missing include, an include cycle, the same dotfile destination in two
   files, or a list-vs-scalar conflict between files is an error.
 
 ## Profiles
 
-Profiles live in `profiles/` in this repository; `profiles/example.toml` is a
-commented starting point. To use one, either copy it and edit, or keep the
-profile as an include and put the machine's own deltas in the top file:
+A profile is a config file with a name instead of a path. `profile:<name>`
+resolves to `~/.config/beararchy/profiles/<name>.toml` first, then to the
+shipped `$OMARCHY_PATH/profiles/<name>.toml`, so a file of your own shadows a
+shipped one with the same name. `bearconfig profiles` lists both groups with
+their `description` keys; an unknown name exits 2 and lists what exists.
+
+    bearconfig profiles                  # what ships, what you have
+    bearconfig check profile:dev         # validate without touching anything
+    bearconfig apply profile:dev --dry-run
+    bearconfig apply profile:server --yes
+
+The same `profile:<name>` form works inside `include`, which is how the
+shipped profiles build on each other, and from any file: keep the profile as
+the base and put the machine's own deltas in the top file.
 
 ```toml
 version = 1
 name = "tower"
-include = ["profiles/example.toml"]
+include = ["profile:dev"]
 
 [packages]
 native = ["bottom"]   # added on top of the profile's list
 ```
 
+### Shipped profiles
+
+| Profile | What it is |
+|---|---|
+| `base` | fish plus git, ripgrep, fd, bat, eza, zoxide, fzf, btop; no desktop choices |
+| `dev` | base plus docker (with buildx and compose), lazygit, mise, nvim, uv; installs nothing proprietary (`[tools]` stays empty) |
+| `minimal` | base and nothing else; its comments document building your own profile |
+| `server` | a headless Arch target: sshd, ufw, fail2ban, timesyncd, tmux; no desktop/theme/defaults sections |
+| `example` | a commented tour of every section; copy it or include it |
+
+### Writing your own
+
+Put `myname.toml` in `~/.config/beararchy/profiles/` and it becomes
+`profile:myname` everywhere: apply, check, and other profiles' `include`. The
+optional top-level `description` key is what `bearconfig profiles` prints.
+`version = 1` is required in any file you run directly; an include fragment
+may omit it.
+
 `bearconfig capture` writes a standalone file (no `include`), so a captured
 machine can be diffed, committed, and turned into a profile by deleting what
 you do not want to manage.
+
+### How the server profile differs
+
+`server` targets a headless Arch install: on top of base it declares only
+`[packages]` (openssh, ufw, fail2ban, tmux, htop, rsync) and `[services]`
+(`sshd.service`, `ufw.service`, `systemd-timesyncd.service`) -- nothing that
+needs a running desktop. Desktop sections are safe everywhere, though: with
+no Hyprland session, `theme` and the browser/editor/terminal `defaults` are
+reported `unsupported here` and skipped instead of running helpers that
+would fail there, so the plan and the exit code stay clean.
+
+### Debian port (not implemented)
+
+bearconfig drives Omarchy's Arch helpers; it installs nothing on Debian or
+Ubuntu. A port would need a pacman-vs-apt backend behind the `[packages]`
+section. The helpers to swap are the ones that call `pacman` directly:
+`omarchy-pkg-present` (installed check), `omarchy-pkg-add` (native
+installs), `omarchy-pkg-aur-add` (AUR installs, no apt equivalent), and
+`omarchy-pkg-drop` (removals). Services (`systemctl`), git, dotfiles and
+hooks are already distro-neutral. Listed as a pointer for future work;
+nothing is implemented here.
 
 ## Safety rules
 
@@ -145,7 +200,9 @@ you do not want to manage.
 `apply`: 0 applied or nothing to do, 1 any failed step (the other steps still
 run and every failure is listed), 2 bad file or bad arguments. `capture`: 0
 written, 1 refused to overwrite (use `--force`), 2 bad arguments. `check`: 0
-ok, 2 errors.
+ok, 2 errors. `profiles`: 0 always (an unreadable profile file is skipped,
+not an error). A `profile:<name>` that does not exist is an error: exit 2
+with the available names listed.
 
 ## Tests
 
