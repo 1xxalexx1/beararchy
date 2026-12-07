@@ -436,6 +436,7 @@ h2 {
   font-size: 0.9rem;
 }
 .site-footer p { margin: 0 auto; max-width: 70ch; text-wrap: pretty; }
+.site-footer .sponsor { margin-top: 0.75rem; }
 
 /* ---------- Typed text ---------- */
 

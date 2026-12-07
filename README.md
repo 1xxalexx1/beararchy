@@ -4,6 +4,10 @@ Beararchy is a bear-flavoured, de-bloated fork of [Omarchy](https://omarchy.org)
 
 Read more at [omarchy.org](https://omarchy.org).
 
+## Sponsors
+
+Beararchy is sponsored by [vladzim605](https://github.com/vladzim605).
+
 ## The Omarchy Manual
 
 The manual lives in [`manual/`](manual/), which is its authoritative source.
