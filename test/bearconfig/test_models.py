@@ -307,5 +307,91 @@ class ModelsApplyTest(ModelsTestCase):
         # The setup command was never issued, weights never touched.
 
 
+class ModelsCaptureTest(ModelsTestCase):
+    def setUp(self):
+        super().setUp()
+        self._real_state = self.bc.State
+        self.home = self.tmp / "home"
+        self.home.mkdir()
+        self._home = unittest.mock.patch.dict(os.environ, {"HOME": str(self.home)})
+        self._home.start()
+
+    def tearDown(self):
+        self._home.stop()
+        self.bc.State = self._real_state
+        super().tearDown()
+
+    def state(self, **values):
+        return type("CaptureState", (ModelsStateMixin, self.bc.State), {})(home=str(self.home), **values)
+
+    def capture(self, argv, state=None):
+        real_state = self.bc.State
+        if state is not None:
+            self.bc.State = lambda: state
+        try:
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                rc = self.bc.main(argv)
+            return rc, out.getvalue(), err.getvalue()
+        finally:
+            self.bc.State = real_state
+
+    def target(self):
+        return self.tmp / "m.toml"
+
+    def test_capture_records_exact_recipe_names(self):
+        status = {
+            "models": {
+                "qwen3.8-27b-gufo": {"unit": "inactive"},
+                "image-maker": {"unit": "active", "kind": "image"},
+            },
+            "last": "qwen3.8-27b-gufo",
+            "best": "qwen3.8-27b-gufo",
+        }
+        rc, out, _ = self.capture(["capture", str(self.target())], state=self.state(status=status))
+        self.assertEqual(rc, 0)
+        config = self.bc.load_config(self.target())
+        self.assertEqual(config["models"], {"use": ["image-maker", "qwen3.8-27b-gufo"]})
+        self.assertNotIn("best:", self.target().read_text())
+
+    def test_capture_skips_with_a_note_when_omarchy_models_is_absent(self):
+        rc, out, _ = self.capture(["capture", str(self.target())], state=self.state(helpers=set()))
+        self.assertEqual(rc, 0)
+        self.assertIn("models: unsupported here (omarchy-models not found)", out)
+        self.assertNotIn("[models]", self.target().read_text())
+
+    def test_capture_notes_an_unreadable_status(self):
+        rc, out, _ = self.capture(["capture", str(self.target())], state=self.state(status=None))
+        self.assertEqual(rc, 0)
+        self.assertIn("models: unsupported here (couldn't read which models are set up)", out)
+
+    def test_capture_leaves_a_model_being_removed_out(self):
+        status = {"models": {"small-coder": {"unit": "removing"}}}
+        rc, out, _ = self.capture(["capture", str(self.target())], state=self.state(status=status))
+        self.assertEqual(rc, 0)
+        self.assertIn("models: small-coder is being removed, not captured", out)
+        self.assertNotIn("[models]", self.target().read_text())
+
+    def test_capture_round_trip_plans_nothing(self):
+        status = {"models": {"qwen3.8-27b-gufo": {"unit": "active"}}}
+        state = self.state(status=status)
+        rc, _, _ = self.capture(["capture", str(self.target()), "--sections", "models"], state=state)
+        self.assertEqual(rc, 0)
+        config = self.bc.load_config(self.target())
+        self.assertEqual(set(config), {"version", "name", "models"})
+        actions, notes = self.bc.build_plan(config, state, self.bc.Context(self.target()))
+        self.assertEqual((actions, notes), ([], []))
+
+    def test_captured_file_passes_check(self):
+        status = {"models": {"qwen3.8-27b-gufo": {"unit": "active"}}}
+        rc, _, _ = self.capture(["capture", str(self.target())], state=self.state(status=status))
+        self.assertEqual(rc, 0)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            check_rc = self.bc.main(["check", str(self.target())])
+        self.assertEqual(check_rc, 0)
+        self.assertIn("models: qwen3.8-27b-gufo", out.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()

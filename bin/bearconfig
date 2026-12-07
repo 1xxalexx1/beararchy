@@ -409,7 +409,10 @@ class State:
         """Run a read-only query and parse JSON; None when it can't be read."""
         if not self.helper_available(argv[0]):
             return None
-        result = run(argv)
+        try:
+            result = run(argv)
+        except OSError:
+            return None
         if result.rc != 0:
             return None
         try:
@@ -1296,6 +1299,28 @@ def capture_git(state):
     return _clean_section(data), notes
 
 
+def capture_models(state):
+    """The recipes set up, by their exact names; never best:<kind>."""
+    if not state.helper_available("omarchy-models"):
+        return None, ["models: unsupported here (omarchy-models not found)"]
+    status = state.models_status()
+    if not isinstance(status, dict):
+        return None, ["models: unsupported here (couldn't read which models are set up)"]
+    models = status.get("models")
+    if not isinstance(models, dict):
+        models = {}
+    notes, recipes = [], []
+    for recipe in sorted(models):
+        if models[recipe].get("unit") == "removing":
+            notes.append(f"models: {recipe} is being removed, not captured")
+            continue
+        if not valid_model_entry(recipe):
+            notes.append(f"models: {recipe} is not a name the file format can hold, not captured")
+            continue
+        recipes.append(recipe)
+    return _clean_section({"use": recipes}), notes
+
+
 CAPTURE_HANDLERS = {
     "packages": capture_packages,
     "defaults": capture_defaults,
@@ -1303,6 +1328,7 @@ CAPTURE_HANDLERS = {
     "system": capture_system,
     "services": capture_services,
     "tools": capture_tools,
+    "models": capture_models,
     "git": capture_git,
 }
 
