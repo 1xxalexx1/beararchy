@@ -486,6 +486,20 @@ class State:
             return False
         return run(["sudo", "-n", "true"]).rc == 0
 
+    def hyprland_session(self):
+        """True when a Hyprland session is running for this user.
+
+        The theme and desktop-default helpers finish by talking to the
+        running desktop (hyprctl, the notification daemon), so a headless
+        machine gets an "unsupported here" note instead of actions that
+        would fail there.
+        """
+        if os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
+            return True
+        if self.helper_available("pgrep"):
+            return run(["pgrep", "-x", "Hyprland"]).rc == 0
+        return False
+
     def stdin_is_tty(self):
         return sys.stdin.isatty()
 
@@ -576,6 +590,9 @@ def plan_defaults(section, state, ctx):
     for key, reader, helper in readers:
         if key not in section:
             continue
+        if not state.hyprland_session():
+            notes.append(f"unsupported here: {key} (no Hyprland session)")
+            continue
         current = reader()
         if current is None:
             missing.append(helper)
@@ -599,6 +616,9 @@ def plan_defaults(section, state, ctx):
 def plan_theme(section, state, ctx):
     actions, notes, missing = [], [], []
     wanted = section["name"]
+    if not state.hyprland_session():
+        notes.append("unsupported here: theme (no Hyprland session)")
+        return actions, notes
     if not state.helper_available("omarchy-theme-set"):
         missing.append("omarchy-theme-set")
     current = state.current_theme()

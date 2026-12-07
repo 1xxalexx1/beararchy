@@ -104,6 +104,9 @@ class FakeStateMixin:
     def stdin_is_tty(self):
         return self.values.get("tty", False)
 
+    def hyprland_session(self):
+        return self.values.get("hyprland", True)
+
 
 class ApplyTestCase(unittest.TestCase):
     def setUp(self):
@@ -157,7 +160,7 @@ class DryRunTest(ApplyTestCase):
     READ_ONLY = (
         {"pacman"}, {"omarchy-pkg-present"}, {"omarchy-default-browser"}, {"omarchy-default-editor"},
         {"omarchy-default-terminal"}, {"omarchy-theme-current"}, {"timedatectl"}, {"omarchy-language"},
-        {"git"}, {"systemctl"}, {"omarchy-install-ai-cli"}, {"omarchy-install-hermes-cli"},
+        {"git"}, {"systemctl"}, {"omarchy-install-ai-cli"}, {"omarchy-install-hermes-cli"}, {"pgrep"},
     )
 
     def test_dry_run_makes_only_read_only_calls_and_writes_nothing(self):
@@ -273,6 +276,19 @@ class ApplyFlowTest(ApplyTestCase):
         rc = self.run_main(["apply", str(path), "--yes"], state=state, runner=RecordingRunner(responses={("sudo", "-n", "true"): (1, "")}))
         self.assertEqual(rc, 0)
         self.assertIn(["sudo", "timedatectl", "set-timezone", "Europe/Bratislava"], self.recorder.calls)
+
+    def test_headless_machine_reports_unsupported_without_failing(self):
+        # A server with no Hyprland session: desktop sections come back as
+        # notes, the run still exits 0 and no desktop helper is ever called.
+        path = write_toml(self.tmp, "machine.toml", 'version = 1\n\n[theme]\nname = "gruvbox"\n\n[defaults]\nbrowser = "zen"\n')
+        state = self.fake(theme="catppuccin", browser="firefox", hyprland=False)
+        rc = self.run_main(["apply", str(path), "--dry-run", "--yes"], state=state)
+        self.assertEqual(rc, 0)
+        self.assertIn("unsupported here: theme (no Hyprland session)", self.output)
+        self.assertIn("unsupported here: browser (no Hyprland session)", self.output)
+        called = [call[0] for call in self.recorder.calls]
+        self.assertNotIn("omarchy-theme-set", called)
+        self.assertNotIn("omarchy-default-browser", called)
 
     def test_only_applies_the_chosen_sections(self):
         path = write_toml(

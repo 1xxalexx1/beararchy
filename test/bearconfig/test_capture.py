@@ -91,6 +91,9 @@ class CaptureStateMixin:
     def tool_installed(self, tool):
         return tool in self.values.get("tools", {"claude", "vibe"})
 
+    def hyprland_session(self):
+        return self.values.get("hyprland", True)
+
 
 class CaptureTestCase(unittest.TestCase):
     def setUp(self):
