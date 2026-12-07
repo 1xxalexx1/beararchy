@@ -547,9 +547,6 @@
   "setup.default.browser.chromium": {
     "label": "Chromium"
   },
-  "setup.default.browser.chrome": {
-    "label": "Chrome"
-  },
   "setup.default.browser.brave": {
     "label": "Brave"
   },
@@ -777,9 +774,6 @@
   },
   "install.browser.chromium": {
     "label": "Chromium"
-  },
-  "install.browser.chrome": {
-    "label": "Chrome"
   },
   "install.browser.edge": {
     "label": "Edge"

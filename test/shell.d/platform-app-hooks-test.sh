@@ -68,10 +68,10 @@ run() {
 # ── browsers ─────────────────────────────────────────────────────────────────
 
 declare -A flags=(
-  [chromium]=chromium-flags.conf [chrome]=chrome-flags.conf [edge]=microsoft-edge-stable-flags.conf
+  [chromium]=chromium-flags.conf [edge]=microsoft-edge-stable-flags.conf
   [brave]=brave-flags.conf [brave-origin]=brave-origin-flags.conf [firefox]="" [zen]="" [ladybird]=""
 )
-for browser in chromium chrome edge brave brave-origin firefox zen ladybird; do
+for browser in chromium edge brave brave-origin firefox zen ladybird; do
   run apple "$ROOT/bin/omarchy-install-browser" "$browser" || fail "apple: $browser installs" "$(cat "$tmp/output")"
   [[ $(grep -c '^post-install ' "$tmp/calls") == 1 ]] && grep -qx "post-install $browser" "$tmp/calls" ||
     fail "apple: a $browser install runs post-install $browser once" "$(cat "$tmp/calls")"
@@ -83,7 +83,7 @@ done
 pass "apple: every browser install runs post-install <browser> after its package and flags"
 
 # Both write a fresh flags file, which starts without the Snapdragon settings.
-for browser in chromium chrome; do
+for browser in chromium; do
   run qualcomm "$ROOT/bin/omarchy-install-browser" "$browser" ||
     fail "qualcomm: $browser installs" "$(cat "$tmp/output")"
   grep -Eq '^--enable-features=([^[:space:]]*,)?WebRtcPipeWireCamera(,|$)' "$tmp/home/.config/${flags[$browser]}" ||
@@ -93,7 +93,7 @@ for browser in chromium chrome; do
   cmp -s "$ROOT/config/chromium-flags.conf" "$tmp/home/.config/${flags[$browser]}" ||
     fail "x86: $browser keeps the shipped flags" "$(cat "$tmp/home/.config/${flags[$browser]}")"
 done
-pass "qualcomm: Chromium and Chrome install with PipeWire camera support, and x86 keeps the shipped flags"
+pass "qualcomm: Chromium installs with PipeWire camera support, and x86 keeps the shipped flags"
 
 touch "$tmp/fail"
 for browser in chromium brave; do
