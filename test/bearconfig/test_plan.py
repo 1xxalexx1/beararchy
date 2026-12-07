@@ -69,6 +69,7 @@ class FakeStateMixin:
         self.git = dict(state.get("git", {}))
         self.tools = set(state.get("tools", []))
         self.cmds = set(state.get("cmds", []))
+        self.hyprland = state.get("hyprland", True)
 
     def helper_available(self, name):
         return name in self.helpers
@@ -125,6 +126,9 @@ class FakeStateMixin:
         if tool in checks and checks[tool] not in self.helpers:
             return None
         return tool in self.tools
+
+    def hyprland_session(self):
+        return self.hyprland
 
 
 class PlanTestCase(unittest.TestCase):
@@ -229,6 +233,16 @@ class DefaultsPlanTest(PlanTestCase):
         )
         self.assertIn(("defaults", "unsupported here: omarchy-setup-beararchy-fish not found"), notes)
 
+    def test_headless_default_is_unsupported_not_failed(self):
+        # omarchy-default-* ends by notifying the running desktop, so with no
+        # Hyprland session the key is reported and skipped, not planned.
+        actions, notes = self.plan(
+            'version = 1\n\n[defaults]\nbrowser = "zen"\nshell = "fish"\n',
+            self.state_cls(browser="firefox", shell="bash", hyprland=False),
+        )
+        self.assertEqual(self.texts(actions), ["shell: fish (currently bash)"])
+        self.assertIn(("defaults", "unsupported here: browser (no Hyprland session)"), notes)
+
 
 class ThemePlanTest(PlanTestCase):
     def test_theme_change_uses_theme_set(self):
@@ -242,6 +256,13 @@ class ThemePlanTest(PlanTestCase):
         # config uses the folder form ("tokyo-night"). Same theme, no action.
         actions, notes = self.plan('version = 1\n\n[theme]\nname = "tokyo-night"\n', self.state_cls(theme="Tokyo Night"))
         self.assertEqual((actions, notes), ([], []))
+
+    def test_headless_theme_is_unsupported_not_failed(self):
+        # omarchy-theme-set reloads the running Hyprland session; without one
+        # the theme is reported and skipped instead of planned.
+        actions, notes = self.plan('version = 1\n\n[theme]\nname = "gruvbox"\n', self.state_cls(theme="catppuccin", hyprland=False))
+        self.assertEqual(actions, [])
+        self.assertEqual(notes, [("theme", "unsupported here: theme (no Hyprland session)")])
 
     def test_missing_helpers_are_unsupported(self):
         actions, notes = self.plan('version = 1\n\n[theme]\nname = "gruvbox"\n', self.state_cls(helpers={"omarchy-theme-current"}))

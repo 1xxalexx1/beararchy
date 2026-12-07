@@ -1,0 +1,27 @@
+# server: a headless Arch install. It declares no desktop, theme or
+# browser/editor/terminal defaults on purpose -- fish aside, base has no
+# desktop choices either. If you do add a desktop section on a machine
+# with no Hyprland session, bearconfig reports it "unsupported here"
+# instead of planning an action that would fail there.
+
+version = 1
+name = "server"
+description = "Headless Arch target: sshd, ufw, fail2ban, timesyncd, tmux; no desktop sections"
+include = ["profile:base"]
+
+[packages]
+native = [
+  "fail2ban",
+  "htop",
+  "openssh",
+  "rsync",
+  "tmux",
+  "ufw",
+]
+
+[services]
+enable = [
+  "sshd.service",
+  "systemd-timesyncd.service",
+  "ufw.service",
+]

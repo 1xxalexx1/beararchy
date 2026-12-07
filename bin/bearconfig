@@ -2,15 +2,17 @@
 
 # omarchy:summary=Apply or capture a declarative Beararchy machine setup from a TOML file
 # omarchy:hidden=true
-# omarchy:args=apply <file> [--dry-run] [--yes] [--only SECTION[,SECTION]] [--allow-hooks] | capture <file> [--sections a,b] [--dotfiles PATH ...] [--force] | check <file>
-# omarchy:examples=bearconfig check profiles/example.toml | bearconfig apply machine.toml --dry-run | bearconfig capture my-machine.toml
+# omarchy:args=apply <file> [--dry-run] [--yes] [--only SECTION[,SECTION]] [--allow-hooks] | capture <file> [--sections a,b] [--dotfiles PATH ...] [--force] | check <file> | profiles
+# omarchy:examples=bearconfig check profiles/example.toml | bearconfig apply profile:dev --dry-run | bearconfig profiles | bearconfig capture my-machine.toml
 
 """bearconfig: one TOML file describes a Beararchy machine.
 
 `apply` makes the machine match a config file, `capture` writes the current
-machine to one. Every machine-state read goes through a State object and every
-command through the single run() function, so the test suite can verify plans
-without touching the system. The file format is documented in
+machine to one. A config can also be a named profile: `profile:<name>`
+resolves to the user's ~/.config/beararchy/profiles first, then the profiles
+shipped with the tree. Every machine-state read goes through a State object
+and every command through the single run() function, so the test suite can
+verify plans without touching the system. The file format is documented in
 docs/bearconfig.md.
 """
 
@@ -139,8 +141,8 @@ def validate_document(data, where, require_version):
     if not isinstance(data, dict):
         raise ConfigError(f"{where}: the file must contain a TOML table")
     for key in data:
-        if key not in ("version", "name", "include", *SECTIONS):
-            raise ConfigError(f"{where}: unknown top-level key: {key!r} (allowed: version, name, include, {', '.join(SECTIONS)})")
+        if key not in ("version", "name", "description", "include", *SECTIONS):
+            raise ConfigError(f"{where}: unknown top-level key: {key!r} (allowed: version, name, description, include, {', '.join(SECTIONS)})")
     if "version" in data:
         if data["version"] != VERSION_SUPPORTED:
             raise ConfigError(f"{where}: version must be {VERSION_SUPPORTED} (got {data['version']!r})")
@@ -148,6 +150,8 @@ def validate_document(data, where, require_version):
         raise ConfigError(f"{where}: missing version = {VERSION_SUPPORTED}")
     if "name" in data and (not isinstance(data["name"], str) or not data["name"]):
         raise ConfigError(f"{where}: name must be a non-empty string")
+    if "description" in data and (not isinstance(data["description"], str) or not data["description"]):
+        raise ConfigError(f"{where}: description must be a non-empty string")
     if "include" in data:
         if not isinstance(data["include"], list) or any(not isinstance(item, str) or not item for item in data["include"]):
             raise ConfigError(f"{where}: include must be a list of non-empty strings")
@@ -162,6 +166,8 @@ def validate_document(data, where, require_version):
         out["version"] = data["version"]
     if "name" in data:
         out["name"] = data["name"]
+    if "description" in data:
+        out["description"] = data["description"]
     if "include" in data:
         out["include"] = data["include"]
     return out
@@ -208,14 +214,18 @@ def load_document(path, chain):
     doc = validate_document(data, str(path), require_version=False)
     merged = {}
     for include in doc.get("include", []):
-        include_path = Path(path).parent / include
+        if include.startswith(PROFILE_PREFIX):
+            include_path = resolve_profile(include[len(PROFILE_PREFIX):])
+        else:
+            include_path = Path(path).parent / include
         if not include_path.is_file():
             raise ConfigError(f"{path}: missing include: {include}")
         sub = load_document(include_path, chain + [str(real)])
-        # A fragment's version and name stay with the fragment: the machine's
-        # identity comes only from the file being loaded.
+        # A fragment's version, name and description stay with the fragment:
+        # the machine's identity comes only from the file being loaded.
         sub.pop("version", None)
         sub.pop("name", None)
+        sub.pop("description", None)
         merged = merge_docs(merged, sub, f"{path} (via {include})")
     own = {key: value for key, value in doc.items() if key != "include"}
     if merged:
@@ -227,6 +237,61 @@ def load_config(path):
     """Load and validate a config file with all its includes resolved."""
     doc = load_document(path, [])
     return validate_document(doc, str(path), require_version=True)
+
+
+# --- profiles -----------------------------------------------------------------
+
+
+PROFILE_PREFIX = "profile:"
+
+
+def user_profiles_dir():
+    """The user's own profiles; a file here wins over the shipped one."""
+    return Path(os.path.expanduser("~/.config/beararchy/profiles"))
+
+
+def shipped_profiles_dir():
+    """The profiles shipped with the tree: $OMARCHY_PATH/profiles."""
+    root = os.environ.get("OMARCHY_PATH")
+    if root:
+        return Path(root) / "profiles"
+    repo = Path(__file__).resolve().parent.parent / "profiles"
+    if repo.is_dir():
+        return repo
+    return Path("/usr/share/omarchy/profiles")
+
+
+def profile_entries(directory):
+    """[(name, description)] for each parseable .toml in a directory."""
+    if not directory.is_dir():
+        return []
+    entries = []
+    for path in sorted(directory.glob("*.toml")):
+        try:
+            data = read_toml(path)
+        except ConfigError:
+            continue
+        entries.append((path.stem, data.get("description")))
+    return entries
+
+
+def resolve_profile(name):
+    """The file behind profile:<name>: the user's directory, then shipped."""
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", name):
+        raise ConfigError(f"invalid profile name: {name!r}")
+    for path in (user_profiles_dir() / f"{name}.toml", shipped_profiles_dir() / f"{name}.toml"):
+        if path.is_file():
+            return path
+    names = {name for name, _ in profile_entries(user_profiles_dir())}
+    names.update(name for name, _ in profile_entries(shipped_profiles_dir()))
+    raise ConfigError(f"no profile named {name!r} (available: {', '.join(sorted(names)) or 'none'})")
+
+
+def resolve_config_ref(ref):
+    """The file argument of apply/check: a plain path or profile:<name>."""
+    if ref.startswith(PROFILE_PREFIX):
+        return resolve_profile(ref[len(PROFILE_PREFIX):])
+    return Path(ref)
 
 
 # --- TOML emitting ------------------------------------------------------------
@@ -421,6 +486,20 @@ class State:
             return False
         return run(["sudo", "-n", "true"]).rc == 0
 
+    def hyprland_session(self):
+        """True when a Hyprland session is running for this user.
+
+        The theme and desktop-default helpers finish by talking to the
+        running desktop (hyprctl, the notification daemon), so a headless
+        machine gets an "unsupported here" note instead of actions that
+        would fail there.
+        """
+        if os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
+            return True
+        if self.helper_available("pgrep"):
+            return run(["pgrep", "-x", "Hyprland"]).rc == 0
+        return False
+
     def stdin_is_tty(self):
         return sys.stdin.isatty()
 
@@ -511,6 +590,9 @@ def plan_defaults(section, state, ctx):
     for key, reader, helper in readers:
         if key not in section:
             continue
+        if not state.hyprland_session():
+            notes.append(f"unsupported here: {key} (no Hyprland session)")
+            continue
         current = reader()
         if current is None:
             missing.append(helper)
@@ -534,6 +616,9 @@ def plan_defaults(section, state, ctx):
 def plan_theme(section, state, ctx):
     actions, notes, missing = [], [], []
     wanted = section["name"]
+    if not state.hyprland_session():
+        notes.append("unsupported here: theme (no Hyprland session)")
+        return actions, notes
     if not state.helper_available("omarchy-theme-set"):
         missing.append("omarchy-theme-set")
     current = state.current_theme()
@@ -848,16 +933,17 @@ def parse_only(value):
 
 def command_apply(args):
     try:
-        config = load_config(args.file)
+        path = resolve_config_ref(args.file)
+        config = load_config(path)
         only = parse_only(args.only)
     except ConfigError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     state = State()
-    ctx = Context(args.file)
+    ctx = Context(path)
     actions, notes = build_plan(config, state, ctx, only=only)
     if actions or notes:
-        print(render_plan(actions, notes, config, args.file))
+        print(render_plan(actions, notes, config, path))
     if not actions:
         print("Nothing to do.")
         return 0
@@ -1184,11 +1270,25 @@ def describe_config(config, path):
 
 def command_check(args):
     try:
-        config = load_config(args.file)
+        path = resolve_config_ref(args.file)
+        config = load_config(path)
     except ConfigError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
-    print(describe_config(config, args.file))
+    print(describe_config(config, path))
+    return 0
+
+
+def command_profiles(args):
+    for label, directory in (("Shipped", shipped_profiles_dir()), ("User", user_profiles_dir())):
+        entries = profile_entries(directory)
+        print(f"{label} profiles ({directory}):")
+        if not entries:
+            print("  (none)")
+            continue
+        width = max(len(name) for name, _ in entries)
+        for name, description in entries:
+            print(f"  {name:<{width}}  {description or '(no description)'}")
     return 0
 
 
@@ -1200,11 +1300,11 @@ def build_parser():
     sub = parser.add_subparsers(dest="command", required=True)
 
     check = sub.add_parser("check", help="Validate a config file and print a summary")
-    check.add_argument("file", help="Path to the TOML config")
+    check.add_argument("file", help="Path to the TOML config, or profile:<name>")
     check.set_defaults(run=command_check)
 
     apply_parser = sub.add_parser("apply", help="Make the machine match a config file")
-    apply_parser.add_argument("file", help="Path to the TOML config")
+    apply_parser.add_argument("file", help="Path to the TOML config, or profile:<name>")
     apply_parser.add_argument("--dry-run", action="store_true", help="Print the plan and stop; no changes, no commands beyond read-only queries")
     apply_parser.add_argument("--yes", action="store_true", help="Apply without asking")
     apply_parser.add_argument("--only", metavar="SECTION[,SECTION]", help="Plan and apply only these sections: " + ",".join(SECTIONS))
@@ -1217,6 +1317,9 @@ def build_parser():
     capture.add_argument("--dotfiles", nargs="+", metavar="PATH", help="Capture these paths as dotfiles into <file-stem>.files/ (secrets and forbidden directories are refused)")
     capture.add_argument("--force", action="store_true", help="Overwrite the file if it exists")
     capture.set_defaults(run=command_capture)
+
+    profiles = sub.add_parser("profiles", help="List shipped and user profiles with their descriptions")
+    profiles.set_defaults(run=command_profiles)
     return parser
 
 

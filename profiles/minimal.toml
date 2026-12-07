@@ -1,0 +1,19 @@
+# minimal: base and nothing else, kept as a documented starting point.
+# Build your own machine file on top of it:
+#
+#   version = 1
+#   name = "my-machine"
+#   include = ["profile:minimal"]
+#
+#   [packages]
+#   native = ["htop"]
+#
+# or copy this file and edit. Every section is optional and unknown keys are
+# errors, so `bearconfig check` catches typos before anything runs. See
+# docs/bearconfig.md for the full format and `bearconfig profiles` for
+# everything that ships.
+
+version = 1
+name = "minimal"
+description = "Base only; an empty drawer to build your own profile from"
+include = ["profile:base"]
