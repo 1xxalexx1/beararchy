@@ -1,0 +1,71 @@
+#!/bin/bash
+
+# omarchy:summary=Show the local model recipes and which fit this machine, fitting ones first
+# omarchy:args=[--json]
+
+set -euo pipefail
+
+# A terminal-friendly reading of the recipe catalog `omarchy models list`
+# prints as JSON: recipe, kind, the memory, context and speed the + list shows,
+# whether it fits this machine, and the best one of each kind marked. The
+# recipes that fit come first. --json passes the engine's own listing through
+# untouched. The engine and its catalog are the omarchy-local-ai package's.
+
+if ! command -v omarchy-local-ai >/dev/null 2>&1; then
+  echo "omarchy-local-ai is not installed, so there are no recipes to list" >&2
+  exit 1
+fi
+
+if [[ ${1:-} == "--json" ]]; then
+  exec omarchy-local-ai list --json
+fi
+
+if ! list=$(omarchy-local-ai list --json); then
+  echo "Couldn't read the recipe list" >&2
+  exit 1
+fi
+
+if ! table=$(jq -r '
+  def num: if . == null then "-" else tostring end;
+  to_entries
+  | map(.value.pos = .key | .value)
+  | sort_by([(.fits == false), .pos])
+  | map([
+      (.id // ""),
+      (.kind // "text"),
+      ((.ram_gib // .memory_gib) | num),
+      (.context | num),
+      (.decode_tok_s | num),
+      (if .fits == false then "no" elif .fits == true then "yes" else "?" end),
+      (if .best == true then "*" else "" end)])
+  | .[]
+  | @tsv' <<<"$list"); then
+  echo "Couldn't read the recipe list" >&2
+  exit 1
+fi
+
+awk -F '\t' '
+  BEGIN { split("RECIPE KIND MEM_GIB CONTEXT TOK_S FITS BEST", header, " ") }
+  NF == 0 { next }
+  {
+    rows[++n] = $0
+    for (i = 1; i <= NF; i++) if (length($i) > width[i]) width[i] = length($i)
+  }
+  END {
+    if (n == 0) {
+      print "(no recipes)"
+      exit
+    }
+    for (i = 1; i <= 7; i++) if (length(header[i]) > width[i]) width[i] = length(header[i])
+    line = ""
+    for (i = 1; i <= 7; i++) line = line header[i] sprintf("%*s", width[i] - length(header[i]) + 2, "")
+    sub(/ +$/, "", line)
+    print line
+    for (r = 1; r <= n; r++) {
+      split(rows[r], field, "\t")
+      line = ""
+      for (i = 1; i <= 7; i++) line = line field[i] sprintf("%*s", width[i] - length(field[i]) + 2, "")
+      sub(/ +$/, "", line)
+      print line
+    }
+  }' <<<"$table"
