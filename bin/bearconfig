@@ -139,8 +139,8 @@ def validate_document(data, where, require_version):
     if not isinstance(data, dict):
         raise ConfigError(f"{where}: the file must contain a TOML table")
     for key in data:
-        if key not in ("version", "name", "include", *SECTIONS):
-            raise ConfigError(f"{where}: unknown top-level key: {key!r} (allowed: version, name, include, {', '.join(SECTIONS)})")
+        if key not in ("version", "name", "description", "include", *SECTIONS):
+            raise ConfigError(f"{where}: unknown top-level key: {key!r} (allowed: version, name, description, include, {', '.join(SECTIONS)})")
     if "version" in data:
         if data["version"] != VERSION_SUPPORTED:
             raise ConfigError(f"{where}: version must be {VERSION_SUPPORTED} (got {data['version']!r})")
@@ -148,6 +148,8 @@ def validate_document(data, where, require_version):
         raise ConfigError(f"{where}: missing version = {VERSION_SUPPORTED}")
     if "name" in data and (not isinstance(data["name"], str) or not data["name"]):
         raise ConfigError(f"{where}: name must be a non-empty string")
+    if "description" in data and (not isinstance(data["description"], str) or not data["description"]):
+        raise ConfigError(f"{where}: description must be a non-empty string")
     if "include" in data:
         if not isinstance(data["include"], list) or any(not isinstance(item, str) or not item for item in data["include"]):
             raise ConfigError(f"{where}: include must be a list of non-empty strings")
@@ -162,6 +164,8 @@ def validate_document(data, where, require_version):
         out["version"] = data["version"]
     if "name" in data:
         out["name"] = data["name"]
+    if "description" in data:
+        out["description"] = data["description"]
     if "include" in data:
         out["include"] = data["include"]
     return out
@@ -212,10 +216,11 @@ def load_document(path, chain):
         if not include_path.is_file():
             raise ConfigError(f"{path}: missing include: {include}")
         sub = load_document(include_path, chain + [str(real)])
-        # A fragment's version and name stay with the fragment: the machine's
-        # identity comes only from the file being loaded.
+        # A fragment's version, name and description stay with the fragment:
+        # the machine's identity comes only from the file being loaded.
         sub.pop("version", None)
         sub.pop("name", None)
+        sub.pop("description", None)
         merged = merge_docs(merged, sub, f"{path} (via {include})")
     own = {key: value for key, value in doc.items() if key != "include"}
     if merged:

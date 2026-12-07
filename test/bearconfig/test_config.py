@@ -128,6 +128,15 @@ post = ["echo done"]
         with self.assertRaises(self.bc.ConfigError):
             self.load('version = "1"\n')
 
+    def test_description_is_optional_and_validated(self):
+        config = self.load('version = 1\ndescription = "Lab machine"\n')
+        self.assertEqual(config["description"], "Lab machine")
+        self.assertNotIn("description", self.load("version = 1\n"))
+        with self.assertRaises(self.bc.ConfigError):
+            self.load('version = 1\ndescription = ""\n')
+        with self.assertRaises(self.bc.ConfigError):
+            self.load("version = 1\ndescription = 7\n")
+
     def test_bad_file_is_an_error(self):
         with self.assertRaises(self.bc.ConfigError):
             self.load("version =\n")
@@ -215,6 +224,13 @@ class IncludeTestCase(ConfigTestCase):
         self.assertEqual(config.get("name"), "machine")
         config = self.load('version = 1\ninclude = ["profiles/theme.toml"]\n')
         self.assertNotIn("name", config)
+
+    def test_fragment_description_does_not_leak(self):
+        self.file('description = "the fragment"\n[theme]\nname = "nord"\n', name="profiles/theme.toml")
+        config = self.load('version = 1\ndescription = "the machine"\ninclude = ["profiles/theme.toml"]\n')
+        self.assertEqual(config.get("description"), "the machine")
+        config = self.load('version = 1\ninclude = ["profiles/theme.toml"]\n')
+        self.assertNotIn("description", config)
 
     def test_conflicting_types_across_files_are_an_error(self):
         self.file('[theme]\nname = "nord"\n', name="profiles/theme.toml")
