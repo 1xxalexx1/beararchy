@@ -15,4 +15,16 @@ if not set -q _OMARCHY_ENV_BOOTSTRAPPED; and test -r /usr/share/omarchy/default/
 end
 
 set -q OMARCHY_PATH; or set -gx OMARCHY_PATH /usr/share/omarchy
-source $OMARCHY_PATH/default/fish/rc.fish
+
+# A session started before the checkout was dev-linked still carries the old
+# OMARCHY_PATH (the package's), which has no fish layer. /etc/omarchy.conf is
+# what dev-link writes; trust it over the stale inherited value.
+if not test -r $OMARCHY_PATH/default/fish/rc.fish; and test -r /etc/omarchy.conf
+    set -l linked (string replace -rf '^export OMARCHY_PATH="?([^"]*)"?$' '$1' </etc/omarchy.conf | head -n 1)
+    if test -n "$linked"; and test -r $linked/default/fish/rc.fish
+        set -gx OMARCHY_PATH $linked
+        contains -- $linked/bin $PATH; or set -gx PATH $linked/bin $PATH
+    end
+end
+
+test -r $OMARCHY_PATH/default/fish/rc.fish; and source $OMARCHY_PATH/default/fish/rc.fish
