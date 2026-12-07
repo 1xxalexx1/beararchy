@@ -180,7 +180,7 @@ class ShippedProfilesTest(unittest.TestCase):
         return sorted((ROOT / "profiles").glob("*.toml"))
 
     def test_shipped_profiles_exist(self):
-        self.assertEqual([path.stem for path in self.shipped()], ["base", "dev", "example", "minimal", "server"])
+        self.assertEqual([path.stem for path in self.shipped()], ["base", "dev", "example", "local-ai", "minimal", "server"])
 
     def test_every_shipped_profile_checks_ok_and_has_a_description(self):
         self.assertTrue(self.shipped())

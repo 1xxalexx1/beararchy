@@ -1,0 +1,14 @@
+# local-ai: base plus a local model for the coding agents. The recipe is
+# chosen for the machine that applies it: best:text is whatever the engine
+# recommends there, so the same profile fits a laptop and a GPU box.
+#
+#   bearconfig check profile:local-ai
+#   bearconfig apply profile:local-ai --dry-run
+
+version = 1
+name = "local-ai"
+description = "Base plus the best local text model for this machine"
+include = ["profile:base"]
+
+[models]
+use = ["best:text"]
