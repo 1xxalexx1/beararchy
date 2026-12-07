@@ -196,3 +196,14 @@ machine (so only `ufw.service` planned), nothing written.
   is where a package would put the shipped profiles is unverified; the dev
   channel always sets `$OMARCHY_PATH`, so this only affects a hypothetical
   packaged bearconfig.
+
+## Follow-up run: the local-ai spec
+
+The local-ai spec (`specs/local-ai/spec.md`, which builds on the profiles
+work: a `[models]` section in `bearconfig`, the `omarchy-models-fit`
+table, a `local-ai` profile) was implemented afterwards on the `local-ai`
+worktree branch, same rules: worktree branch only, nothing pushed, no
+remotes touched. Its acceptance record with the real outputs — 156 unit
+tests OK, the new shell test green, `bearconfig check profile:local-ai`
+rc=0, `git diff --check` clean, and the not-verified list — lives in
+[specs/local-ai/RESULT.md](../local-ai/RESULT.md).
