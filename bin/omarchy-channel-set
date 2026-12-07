@@ -72,7 +72,7 @@ link_dev_checkout() {
   local checkout="$1" required
   # Skip file contents only old history holds, like retired theme videos; git
   # fetches whatever a checkout needs when it needs it.
-  [[ -d $checkout/.git ]] || git clone --filter=blob:none https://github.com/omacom/omarchy.git "$checkout"
+  [[ -d $checkout/.git ]] || git clone --filter=blob:none "${BEARARCHY_REPO_URL:-https://github.com/1xxalexx1/beararchy.git}" "$checkout"
   validate_dev_region "$checkout"
 
   # Check the destination before changing /etc/omarchy.conf or sudo's path.
