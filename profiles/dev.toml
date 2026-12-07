@@ -1,0 +1,20 @@
+# dev: base plus the everyday toolchain. Every package here is a standard
+# Arch package that already ships in install/omarchy-base.packages, and the
+# [tools] section is left out on purpose: it installs nothing proprietary
+# by default. Add the AI tools you want in your own machine file.
+
+version = 1
+name = "dev"
+description = "Base plus docker, lazygit, mise, nvim and uv for everyday development"
+include = ["profile:base"]
+
+[packages]
+native = [
+  "docker",
+  "docker-buildx",
+  "docker-compose",
+  "lazygit",
+  "mise-bin",
+  "nvim",
+  "uv",
+]

@@ -7,6 +7,7 @@
 
 version = 1
 name = "example"
+description = "A commented tour of every section; copy it, edit it, or include it"
 
 # Packages you always want. Nothing is ever removed just because it is
 # missing from this file; only names under `remove` are removed.

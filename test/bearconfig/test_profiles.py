@@ -155,5 +155,48 @@ class ProfilesCommandTest(ProfilesTestCase):
         self.assertIn("(none)", out)
 
 
+class ShippedProfilesTest(unittest.TestCase):
+    """The profiles shipped in this repository, checked for real."""
+
+    def setUp(self):
+        super().setUp()
+        self.bc = load_bearconfig()
+        self._tmp = tempfile.TemporaryDirectory()
+        self._env = unittest.mock.patch.dict(os.environ, {"OMARCHY_PATH": str(ROOT), "HOME": self._tmp.name})
+        self._env.start()
+
+    def tearDown(self):
+        self._env.stop()
+        self._tmp.cleanup()
+        super().tearDown()
+
+    def run_main(self, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = self.bc.main(list(argv))
+        return rc, out.getvalue(), err.getvalue()
+
+    def shipped(self):
+        return sorted((ROOT / "profiles").glob("*.toml"))
+
+    def test_shipped_profiles_exist(self):
+        self.assertEqual([path.stem for path in self.shipped()], ["base", "dev", "example", "minimal", "server"])
+
+    def test_every_shipped_profile_checks_ok_and_has_a_description(self):
+        self.assertTrue(self.shipped())
+        for path in self.shipped():
+            data = self.bc.read_toml(path)
+            self.assertTrue(data.get("description"), f"{path.name} needs a description")
+            rc, out, err = self.run_main("check", f"profile:{path.stem}")
+            self.assertEqual(rc, 0, f"check failed for {path.stem}: {err}")
+            self.assertIn("ok", out)
+
+    def test_profiles_lists_every_shipped_profile(self):
+        rc, out, err = self.run_main("profiles")
+        self.assertEqual(rc, 0)
+        for path in self.shipped():
+            self.assertIn(path.stem, out)
+
+
 if __name__ == "__main__":
     unittest.main()

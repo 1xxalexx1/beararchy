@@ -1,0 +1,29 @@
+# base: what every Beararchy machine gets, desktop or not. Include it and
+# add the machine's own specifics on top:
+#
+#   version = 1
+#   name = "my-machine"
+#   include = ["profile:base"]
+#
+#   [packages]
+#   native = ["htop"]
+
+version = 1
+name = "base"
+description = "Every machine's starting point: fish plus git, ripgrep, fd, bat, eza, zoxide, fzf, btop"
+
+# A login shell, not a desktop choice: it applies on a headless box too.
+[defaults]
+shell = "fish"
+
+[packages]
+native = [
+  "bat",
+  "btop",
+  "eza",
+  "fd",
+  "fzf",
+  "git",
+  "ripgrep",
+  "zoxide",
+]
