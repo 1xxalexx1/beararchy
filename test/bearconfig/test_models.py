@@ -94,5 +94,218 @@ class ModelsSchemaTest(ModelsTestCase):
         self.assertEqual(self.bc.load_config(back)["models"], config["models"])
 
 
+class StubResult:
+    def __init__(self, rc, stdout, stderr):
+        self.rc = rc
+        self.stdout = stdout
+        self.stderr = stderr
+
+
+class RecordingRunner:
+    """Stands in for Runner.run: records argv, answers from a script."""
+
+    def __init__(self, responses=None, default=(0, "")):
+        self.calls = []
+        self.responses = {tuple(key): value for key, value in (responses or {}).items()}
+        self.default = default
+
+    def run(self, argv, input_text=None, env=None):
+        self.calls.append(list(argv))
+        rc, out = self.responses.get(tuple(argv), self.default)
+        return StubResult(rc, out, "boom" if rc else "")
+
+
+CATALOG = [
+    {"id": "qwen3.8-27b-gufo", "kind": "text", "memory_gib": 21.2, "context": 131072, "decode_tok_s": 41.5,
+     "fits": True, "best": True, "download_bytes": 10 * 1024 ** 3},
+    {"id": "small-coder", "kind": "text", "memory_gib": 8, "context": 65536, "decode_tok_s": 90, "fits": True},
+    {"id": "deepseek-v4p1-flash", "kind": "text", "memory_gib": 141, "context": 262144, "decode_tok_s": 74, "fits": False},
+    {"id": "image-maker", "kind": "image", "memory_gib": 12, "fits": True, "best": True},
+]
+
+
+class ModelsStateMixin:
+    """A State whose models answers are constructor arguments."""
+
+    def __init__(self, **state):
+        super().__init__(home=state.pop("home", "/home/tester"))
+        self.values = state
+
+    def helper_available(self, name):
+        return name in self.values.get("helpers", {"omarchy-models"})
+
+    def cmd_present(self, name):
+        return False
+
+    def models_list(self):
+        return self.values.get("catalog", CATALOG)
+
+    def models_status(self):
+        return self.values.get("status", {"models": {}})
+
+    def sudo_usable(self):
+        return self.values.get("sudo", True)
+
+    def stdin_is_tty(self):
+        return self.values.get("tty", False)
+
+    def hyprland_session(self):
+        return self.values.get("hyprland", False)
+
+
+class ModelsPlanTest(ModelsTestCase):
+    def setUp(self):
+        super().setUp()
+        self.state_cls = type("ModelsState", (ModelsStateMixin, self.bc.State), {})
+
+    def plan(self, text, state=None):
+        config = self.bc.load_config(self.file(text))
+        ctx = self.bc.Context(self.tmp / "machine.toml")
+        return self.bc.build_plan(config, state or self.state_cls(), ctx)
+
+    def texts(self, actions):
+        return [action.text for action in actions]
+
+    def test_model_already_set_up_is_a_noop(self):
+        state = self.state_cls(status={"models": {"qwen3.8-27b-gufo": {"unit": "inactive"}}})
+        actions, notes = self.plan('version = 1\n\n[models]\nuse = ["qwen3.8-27b-gufo"]\n', state)
+        self.assertEqual((actions, notes), ([], []))
+
+    def test_missing_model_is_set_up_detached(self):
+        actions, notes = self.plan('version = 1\n\n[models]\nuse = ["qwen3.8-27b-gufo"]\n')
+        self.assertEqual(len(actions), 1)
+        self.assertEqual(actions[0].text, "use qwen3.8-27b-gufo (download ~10.0 GiB)")
+        self.assertEqual(actions[0].argv, ["omarchy-models", "use", "qwen3.8-27b-gufo", "--detach"])
+        self.assertTrue(actions[0].requires_yes)
+        self.assertFalse(actions[0].needs_sudo)
+        self.assertEqual(notes, [])
+
+    def test_recipe_without_a_download_size_lists_without_one(self):
+        actions, _ = self.plan('version = 1\n\n[models]\nuse = ["small-coder"]\n')
+        self.assertEqual(self.texts(actions), ["use small-coder"])
+
+    def test_unknown_recipe_is_a_failed_step(self):
+        actions, notes = self.plan('version = 1\n\n[models]\nuse = ["ghost-model"]\n')
+        self.assertEqual(len(actions), 1)
+        self.assertEqual(actions[0].fail_reason, "unknown recipe")
+        self.assertIsNone(actions[0].argv)
+        self.assertEqual(notes, [])
+
+    def test_recipe_that_does_not_fit_is_a_failed_step(self):
+        actions, notes = self.plan('version = 1\n\n[models]\nuse = ["deepseek-v4p1-flash"]\n')
+        self.assertEqual(len(actions), 1)
+        self.assertEqual(actions[0].fail_reason, "does not fit this machine")
+        self.assertIsNone(actions[0].argv)
+        self.assertEqual(notes, [])
+
+    def test_best_kind_resolves_to_the_best_recipe_of_that_kind(self):
+        actions, notes = self.plan('version = 1\n\n[models]\nuse = ["best:image"]\n')
+        self.assertEqual(self.texts(actions), ["use image-maker"])
+        self.assertEqual(actions[0].argv, ["omarchy-models", "use", "image-maker", "--detach"])
+
+    def test_best_kind_already_set_up_is_a_noop(self):
+        state = self.state_cls(status={"models": {"image-maker": {"unit": "active"}}})
+        actions, notes = self.plan('version = 1\n\n[models]\nuse = ["best:image"]\n', state)
+        self.assertEqual((actions, notes), ([], []))
+
+    def test_best_kind_without_a_best_recipe_is_a_failed_step(self):
+        actions, _ = self.plan('version = 1\n\n[models]\nuse = ["best:music"]\n')
+        self.assertEqual(actions[0].text, "use best:music")
+        self.assertEqual(actions[0].fail_reason, "no best music recipe on this machine")
+
+    def test_duplicate_entries_are_planned_once(self):
+        actions, _ = self.plan('version = 1\n\n[models]\nuse = ["small-coder", "small-coder"]\n')
+        self.assertEqual(self.texts(actions), ["use small-coder"])
+
+    def test_missing_helper_is_unsupported(self):
+        actions, notes = self.plan('version = 1\n\n[models]\nuse = ["best:text"]\n', self.state_cls(helpers=set()))
+        self.assertEqual(actions, [])
+        self.assertEqual(notes, [("models", "unsupported here: models (omarchy-models not found)")])
+
+    def test_unreadable_catalog_is_unsupported(self):
+        actions, notes = self.plan('version = 1\n\n[models]\nuse = ["best:text"]\n', self.state_cls(catalog=None))
+        self.assertEqual(actions, [])
+        self.assertEqual(notes, [("models", "unsupported here: models (couldn't read the recipe catalog)")])
+
+    def test_unreadable_status_is_unsupported(self):
+        actions, notes = self.plan('version = 1\n\n[models]\nuse = ["best:text"]\n', self.state_cls(status=None))
+        self.assertEqual(actions, [])
+        self.assertEqual(notes, [("models", "unsupported here: models (couldn't read which models are set up)")])
+
+    def test_the_plan_marks_a_step_that_will_fail(self):
+        config = self.bc.load_config(self.file('version = 1\nname = "lab"\n\n[models]\nuse = ["ghost-model"]\n'))
+        actions, notes = self.bc.build_plan(config, self.state_cls(), self.bc.Context(self.tmp / "machine.toml"))
+        text = self.bc.render_plan(actions, notes, config, self.tmp / "machine.toml")
+        self.assertIn("models:", text)
+        self.assertIn("use ghost-model (will fail: unknown recipe)", text)
+
+
+class ModelsApplyTest(ModelsTestCase):
+    def setUp(self):
+        super().setUp()
+        self._real_state = self.bc.State
+        self.home = self.tmp / "home"
+        self.home.mkdir()
+        self._home = unittest.mock.patch.dict(os.environ, {"HOME": str(self.home)})
+        self._home.start()
+
+    def tearDown(self):
+        self._home.stop()
+        self.bc.State = self._real_state
+        super().tearDown()
+
+    def state(self, **values):
+        return type("ModelsState", (ModelsStateMixin, self.bc.State), {})(home=str(self.home), **values)
+
+    def run_main(self, argv, state=None, runner=None, stdin=""):
+        real_state = self.bc.State
+        if state is not None:
+            self.bc.State = lambda: state
+        self.recorder = runner or RecordingRunner()
+        self.bc.RUNNER = self.recorder
+        try:
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                with unittest.mock.patch("sys.stdin", io.StringIO(stdin)):
+                    rc = self.bc.main(argv)
+            self.output = out.getvalue()
+            self.stderr = err.getvalue()
+            return rc
+        finally:
+            self.bc.State = real_state
+
+    def test_setup_runs_only_with_yes(self):
+        path = self.file('version = 1\n\n[models]\nuse = ["small-coder"]\n')
+        rc = self.run_main(["apply", str(path), "--yes"], state=self.state())
+        self.assertEqual(rc, 0)
+        self.assertIn(["omarchy-models", "use", "small-coder", "--detach"], self.recorder.calls)
+        self.assertIn("ok: use small-coder", self.output)
+        # Accepting the prompt is not enough: weights need --yes, and the
+        # skipped step is reported rather than silently dropped.
+        rc = self.run_main(["apply", str(path)], state=self.state(), stdin="y\n")
+        self.assertEqual(rc, 0)
+        self.assertNotIn(["omarchy-models", "use", "small-coder", "--detach"], self.recorder.calls)
+        self.assertIn("skipped (pass --yes to download the weights): use small-coder", self.output)
+
+    def test_failed_step_exits_one_and_lists_the_reason(self):
+        path = self.file('version = 1\n\n[models]\nuse = ["ghost-model"]\n')
+        rc = self.run_main(["apply", str(path), "--yes"], state=self.state())
+        self.assertEqual(rc, 1)
+        self.assertIn("FAILED: use ghost-model (unknown recipe)", self.output)
+        self.assertIn("Failed steps:", self.output)
+        self.assertIn("use ghost-model (unknown recipe)", self.output.split("Failed steps:")[1])
+        # Nothing was run: a failed step never falls back to a command.
+        self.assertEqual(self.recorder.calls, [])
+
+    def test_dry_run_queries_only_and_writes_nothing(self):
+        path = self.file('version = 1\n\n[models]\nuse = ["small-coder"]\n')
+        rc = self.run_main(["apply", str(path), "--dry-run"], state=self.state())
+        self.assertEqual(rc, 0)
+        self.assertIn("use small-coder", self.output)
+        self.assertNotIn("ok:", self.output)
+        self.assertEqual(self.recorder.calls, [])
+        # The setup command was never issued, weights never touched.
+
+
 if __name__ == "__main__":
     unittest.main()

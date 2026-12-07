@@ -405,6 +405,27 @@ class State:
             return None
         return result.stdout.strip()
 
+    def _read_json(self, argv):
+        """Run a read-only query and parse JSON; None when it can't be read."""
+        if not self.helper_available(argv[0]):
+            return None
+        result = run(argv)
+        if result.rc != 0:
+            return None
+        try:
+            return json.loads(result.stdout)
+        except ValueError:
+            return None
+
+    def models_status(self):
+        """The models set up on this machine, from omarchy models status --json."""
+        return self._read_json(["omarchy-models", "status", "--json"])
+
+    def models_list(self):
+        """The recipe catalog as this machine sees it, from omarchy models list --json."""
+        return self._read_json(["omarchy-models", "list", "--json"])
+
+
     def package_present(self, name):
         if not self.helper_available("omarchy-pkg-present"):
             return None
@@ -552,13 +573,20 @@ class State:
 class Action:
     """One planned change: a command to run, or a filesystem operation."""
 
-    def __init__(self, section, text, argv=None, fs=None, needs_sudo=False, hook=False):
+    def __init__(self, section, text, argv=None, fs=None, needs_sudo=False, hook=False, requires_yes=False, fail_reason=None):
         self.section = section
         self.text = text
         self.argv = argv
         self.fs = fs
         self.needs_sudo = needs_sudo
         self.hook = hook
+        # A model setup downloads weights (network and disk), so it only runs
+        # under --yes rather than under the interactive prompt alone.
+        self.requires_yes = requires_yes
+        # Set when planning already knows the step cannot work (an unknown
+        # recipe, one that does not fit): reported as a failed step, never
+        # silently skipped.
+        self.fail_reason = fail_reason
 
 
 class Context:
@@ -748,6 +776,72 @@ def plan_tools(section, state, ctx):
     return actions, notes
 
 
+def _model_download_text(recipe):
+    """" (download ~10.0 GiB)" when the catalog sizes the download, else ""."""
+    size = recipe.get("download_bytes")
+    if not isinstance(size, (int, float)) or isinstance(size, bool) or size <= 0:
+        return ""
+    for unit, scale in (("GiB", 1024 ** 3), ("MiB", 1024 ** 2)):
+        if size >= scale:
+            return f" (download ~{size / scale:.1f} {unit})"
+    return f" (download ~{size / 1024:.1f} KiB)"
+
+
+def _model_recipe_id(recipe):
+    return str(recipe.get("id") or "")
+
+
+def _resolve_model_entry(entry, catalog):
+    """(recipe id, failure reason): one of the two is None."""
+    if entry.startswith("best:"):
+        kind = entry[len("best:"):]
+        for recipe in catalog:
+            if recipe.get("kind", "text") == kind and recipe.get("best") is True:
+                return _model_recipe_id(recipe), None
+        return None, f"no best {kind} recipe on this machine"
+    for recipe in catalog:
+        if _model_recipe_id(recipe) == entry:
+            return entry, None
+    return None, "unknown recipe"
+
+
+def plan_models(section, state, ctx):
+    actions, notes = [], []
+    if not state.helper_available("omarchy-models"):
+        notes.append("unsupported here: models (omarchy-models not found)")
+        return actions, notes
+    catalog = state.models_list()
+    if not isinstance(catalog, list):
+        notes.append("unsupported here: models (couldn't read the recipe catalog)")
+        return actions, notes
+    status = state.models_status()
+    if not isinstance(status, dict):
+        notes.append("unsupported here: models (couldn't read which models are set up)")
+        return actions, notes
+    set_up = status.get("models")
+    if not isinstance(set_up, dict):
+        set_up = {}
+    # Only ever adds: a model set up is a no-op and apply never removes
+    # weights, so an entry absent from the file is left alone.
+    seen = set()
+    for entry in section.get("use", []):
+        if entry in seen:
+            continue
+        seen.add(entry)
+        recipe_id, reason = _resolve_model_entry(entry, catalog)
+        if recipe_id is None:
+            actions.append(Action("models", f"use {entry}", fail_reason=reason))
+            continue
+        if recipe_id in set_up:
+            continue
+        recipe = next(r for r in catalog if _model_recipe_id(r) == recipe_id)
+        if recipe.get("fits") is False:
+            actions.append(Action("models", f"use {recipe_id}", fail_reason="does not fit this machine"))
+            continue
+        actions.append(Action("models", f"use {recipe_id}{_model_download_text(recipe)}", argv=["omarchy-models", "use", recipe_id, "--detach"], requires_yes=True))
+    return actions, notes
+
+
 def plan_git(section, state, ctx):
     actions, notes, missing = [], [], []
     for key in ("name", "email"):
@@ -865,6 +959,7 @@ PLAN_HANDLERS = {
     "system": plan_system,
     "services": plan_services,
     "tools": plan_tools,
+    "models": plan_models,
     "git": plan_git,
     "dotfiles": plan_dotfiles,
     "hooks": plan_hooks,
@@ -893,7 +988,8 @@ def render_plan(actions, notes, config, path):
     """The plan a human reads before anything runs."""
     by_section = {}
     for action in actions:
-        by_section.setdefault(action.section, []).append(action.text)
+        text = action.text + (f" (will fail: {action.fail_reason})" if action.fail_reason else "")
+        by_section.setdefault(action.section, []).append(text)
     for section, note in notes:
         by_section.setdefault(section, []).append(note)
     if not by_section:
@@ -911,7 +1007,7 @@ def render_plan(actions, notes, config, path):
 # --- apply --------------------------------------------------------------------
 
 
-def apply_actions(actions, state, allow_hooks=False):
+def apply_actions(actions, state, allow_hooks=False, yes=False):
     """Run every planned action; collect failures and keep going."""
     failures = []
     sudo_ok = state.sudo_usable()
@@ -920,6 +1016,13 @@ def apply_actions(actions, state, allow_hooks=False):
         print("hooks skipped: pass --allow-hooks to run them")
     for action in actions:
         if action.hook and not allow_hooks:
+            continue
+        if action.fail_reason is not None:
+            failures.append((action, action.fail_reason))
+            print(f"FAILED: {action.text} ({action.fail_reason})")
+            continue
+        if action.requires_yes and not yes:
+            print(f"skipped (pass --yes to download the weights): {action.text}")
             continue
         if action.needs_sudo and not sudo_ok and not tty:
             print(f"skipped (sudo not usable non-interactively): {action.text}")
@@ -979,7 +1082,7 @@ def command_apply(args):
         if answer.strip().lower() not in ("y", "yes"):
             print("Nothing applied.")
             return 0
-    failures = apply_actions(actions, state, allow_hooks=args.allow_hooks)
+    failures = apply_actions(actions, state, allow_hooks=args.allow_hooks, yes=args.yes)
     if failures:
         print("\nFailed steps:")
         for action, error in failures:
