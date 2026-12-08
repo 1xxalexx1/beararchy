@@ -5,7 +5,12 @@
 # it once on first login. It downloads, so it waits for a network, and it opens
 # a visible terminal because some steps ask for the sudo password.
 
-omarchy-done check beararchy-setup && exit 0
+# One visible terminal for everything still owed: the setup, then the one-time
+# Tailscale question (skippable). Either part is skipped once it is done.
+steps=()
+omarchy-done check beararchy-setup || steps+=(setup)
+omarchy-done check tailscale-prompt || steps+=(tailscale)
+(( ${#steps[@]} )) || exit 0
 
 if ! curl -fsS --max-time 10 -o /dev/null https://github.com; then
   echo "No network yet; Beararchy setup will run at the next login."
@@ -22,6 +27,12 @@ if [[ ! -d $src/bear/nvim ]]; then
   fi
 fi
 
-# omarchy-setup-beararchy marks beararchy-setup done itself once every step passed.
-omarchy-launch-floating-terminal-with-presentation \
-  "OMARCHY_PATH='$src' PATH='$src/bin':\$PATH omarchy-setup-beararchy"
+# The checkout's commands and PATH apply to every step in the terminal.
+cmd="export OMARCHY_PATH='$src' PATH='$src/bin':\$PATH; "
+if [[ " ${steps[*]} " == *" setup "* ]]; then
+  cmd+="omarchy-setup-beararchy; "
+fi
+# omarchy-setup-beararchy marks beararchy-setup done itself once every step
+# passed, and omarchy-setup-tailscale marks its question answered.
+cmd+="omarchy-setup-tailscale"
+omarchy-launch-floating-terminal-with-presentation "$cmd"

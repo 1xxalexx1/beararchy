@@ -1,0 +1,35 @@
+#!/bin/bash
+
+# omarchy:summary=Offer to set up Tailscale once, with an easy way to skip it
+# omarchy:hidden=true
+
+set -uo pipefail
+
+# Asked once. Skipping is remembered; Ctrl+C, no terminal, or a failed setup
+# leaves the question open for the next time this runs.
+omarchy-done check tailscale-prompt && exit 0
+
+echo
+echo "Tailscale puts this machine on your private network, so you can reach it"
+echo "from your other devices (SSH, files, remote tools) from anywhere."
+echo "It is installed but off until you say so."
+echo
+
+choice=$(gum choose --header "Set up Tailscale now?" \
+  "Set up Tailscale" \
+  "Skip, I don't want Tailscale") || exit 0
+
+case "$choice" in
+  "Set up Tailscale")
+    if omarchy-install-service-tailscale; then
+      omarchy-done mark tailscale-prompt
+    else
+      echo "Tailscale setup did not finish; you will be asked again next time." >&2
+      exit 1
+    fi
+    ;;
+  *)
+    omarchy-done mark tailscale-prompt
+    echo "Skipped. Set it up whenever you like: omarchy-install-service-tailscale"
+    ;;
+esac
