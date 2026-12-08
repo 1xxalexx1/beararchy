@@ -17,6 +17,7 @@
 - Own package recipe so the ISO's packaged runtime ships `bear/` and `profiles/` (today the first-login setup clones them).
 - Migrate `~/.config/bear` to `~/.config/bearcub`; README pass for the rename; dismiss the secret-scanning alert on bearcub.
 - Test debt: `provision-owner-keyboard-test.sh` (fails, also hangs the runner), `factory-reset-dispatch`, `update-stay-awake-security` two-UID probe.
+- ISO stick did not boot on the author's desktop (ASUS-style firmware, Secure Boot off, CSM off): the firmware listed the stick's UEFI entry but fell through to the next boot entry. The ISO's `BOOTX64.EFI` is an 8 MB GRUB image; find out why it is rejected (a plain systemd-boot ESP would be a candidate). Workaround that worked: a one-off CachyOS GRUB entry that boots the ISO's kernel directly.
 - Verify on real hardware: SUPER+RETURN opens Herdr Desktop (no GPU in the VM), the ISO on an NVIDIA machine.
 - Agent workspace: open a bearcub pane for the conductor's primary run (needs IPC into a running instance).
 - Debian server port: needs an apt backend in `bearconfig` packages; spec first.
