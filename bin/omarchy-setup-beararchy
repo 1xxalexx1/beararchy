@@ -96,4 +96,5 @@ if (( ${#failed[@]} > 0 )); then
   exit 1
 fi
 
+omarchy-done mark beararchy-setup
 echo -e "\nBeararchy setup complete."
