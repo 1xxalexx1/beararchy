@@ -4,4 +4,4 @@
 
 # Matches the window class or title. Verify the real class once with
 # `hyprctl clients -j | jq -r '.[].class'` while the app is open.
-exec omarchy-launch-or-focus herdr-app "setsid $HOME/.local/bin/herdr-app"
+exec omarchy-launch-or-focus herdr-app "setsid uwsm-app -- $HOME/.local/bin/herdr-app"
