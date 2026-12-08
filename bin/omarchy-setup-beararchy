@@ -52,6 +52,7 @@ install_ollama() {
 
 install_zed() { omarchy-cmd-present zeditor || omarchy-install-editor-zed; }
 install_zen() { omarchy-cmd-present zen-browser || omarchy-install-browser zen; }
+install_bearcub() { omarchy-install-bearcub; }
 install_herdr_app() { [[ -x $HOME/.local/bin/herdr-app ]] || omarchy-install-ai-herdr; }
 
 clean_dock_pins() {
@@ -85,6 +86,7 @@ step "Ollama" install_ollama
 step "Zed" install_zed
 step "Zen" install_zen
 step "Herdr Desktop" install_herdr_app
+step "bearcub" install_bearcub
 step "Default editor: Zed" omarchy-default-editor zed
 step "Default browser: Zen" omarchy-default-browser zen
 step "Dock pins" clean_dock_pins

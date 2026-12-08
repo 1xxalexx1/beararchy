@@ -1,0 +1,37 @@
+#!/bin/bash
+
+# omarchy:summary=Install or update bearcub, the agent workspace TUI, from its GitHub release
+# omarchy:args=[--update]
+# omarchy:hidden=true
+
+set -euo pipefail
+
+repo=${BEARCUB_REPO:-1xxalexx1/bearcub}
+target="$HOME/.local/bin/bearcub"
+update=false
+[[ ${1:-} == "--update" ]] && update=true
+
+if [[ -x $target ]] && ! $update; then
+  exit 0
+fi
+
+case "$(uname -m)" in
+  x86_64) arch=amd64 ;;
+  aarch64 | arm64) arch=arm64 ;;
+  *) echo "bearcub has no release for $(uname -m)" >&2; exit 1 ;;
+esac
+
+base="https://github.com/$repo/releases/latest/download"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+curl -fsSL "$base/bearcub-linux-$arch" -o "$tmp/bearcub-linux-$arch"
+curl -fsSL "$base/SHA256SUMS" -o "$tmp/SHA256SUMS"
+
+# Verify against the published sum for this binary before it goes on PATH.
+(cd "$tmp" && grep " bearcub-linux-$arch\$" SHA256SUMS | sha256sum -c --quiet -) ||
+  { echo "bearcub: checksum mismatch, nothing installed" >&2; exit 1; }
+
+mkdir -p "$(dirname "$target")"
+install -m 755 "$tmp/bearcub-linux-$arch" "$target"
+echo "bearcub $("$target" --version 2>/dev/null | head -n 1) installed to $target"
