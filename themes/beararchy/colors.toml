@@ -1,0 +1,32 @@
+# Beararchy: the house palette, a dark take on a sage green (site/PALETTE.md)
+mode = "dark"
+
+accent = "#7fcf8e"
+selection = "#2b4a32"
+muted = "#4f6b55"
+
+background = "#121b14"
+dark_background = "#0e1610"
+darker_background = "#0b110d"
+lighter_background = "#1c2b20"
+
+foreground = "#cfe0cd"
+dark_foreground = "#7e977f"
+light_foreground = "#b6cdb4"
+bright_foreground = "#e3eee1"
+
+red = "#d98a85"
+yellow = "#eef0c8"
+orange = "#d9a56f"
+green = "#7fcf8e"
+cyan = "#7fcfc0"
+blue = "#86b4d0"
+magenta = "#c39bc4"
+brown = "#8a7a5c"
+
+bright_red = "#e8a6a1"
+bright_yellow = "#f6f7d6"
+bright_green = "#aee3b8"
+bright_cyan = "#a3e3d6"
+bright_blue = "#a9cde3"
+bright_magenta = "#d9b9da"
