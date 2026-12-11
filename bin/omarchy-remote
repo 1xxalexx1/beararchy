@@ -1,0 +1,157 @@
+#!/bin/bash
+
+# omarchy:summary=Turn remote SSH access from the local network on or off, or show its status
+# omarchy:subcommand=on — Enable and start the SSH server, and open the firewall for SSH from the local network only
+# omarchy:subcommand=off — Stop and disable the SSH server, and remove its local-network firewall rules
+# omarchy:subcommand=status — Print whether remote access is on, which interfaces can reach it, and whether Tailscale is up
+# omarchy:requires-sudo=true
+
+set -euo pipefail
+
+PORT=22
+PRIVATE_CIDRS=(10.0.0.0/8 172.16.0.0/12 192.168.0.0/16)
+UFW_COMMENT="omarchy-remote"
+
+install_openssh() {
+  echo "$(omarchy-i18n remote.installing)"
+  omarchy-pkg-add openssh
+
+  # sshd validates no config without host keys, and the server is not started
+  # until its config has been validated.
+  sudo ssh-keygen -A >/dev/null
+}
+
+enable_sshd() {
+  echo "$(omarchy-i18n remote.enabling)"
+  sudo systemctl enable sshd.service
+
+  # Reload rather than restart a server that is already running, so an
+  # administrator already connected keeps their session.
+  sudo systemctl reload-or-restart sshd.service
+}
+
+disable_sshd() {
+  echo "$(omarchy-i18n remote.disabling)"
+  sudo systemctl disable --now sshd.service 2>/dev/null || true
+}
+
+open_firewall() {
+  local cidr
+
+  if omarchy-cmd-missing ufw; then
+    echo "$(omarchy-i18n remote.firewallSkipped)"
+    return
+  fi
+
+  echo "$(omarchy-i18n remote.openingFirewall)"
+  for cidr in "${PRIVATE_CIDRS[@]}"; do
+    sudo ufw allow in proto tcp from "$cidr" to any port "$PORT" comment "$UFW_COMMENT" >/dev/null
+  done
+  sudo ufw reload >/dev/null
+}
+
+close_firewall() {
+  local cidr
+
+  if omarchy-cmd-missing ufw; then
+    return
+  fi
+
+  echo "$(omarchy-i18n remote.closingFirewall)"
+  for cidr in "${PRIVATE_CIDRS[@]}"; do
+    sudo ufw --force delete allow in proto tcp from "$cidr" to any port "$PORT" >/dev/null 2>&1 || true
+  done
+  sudo ufw reload >/dev/null
+}
+
+# Only the private networks the firewall rules accept, so Tailscale's and other
+# routed addresses stay out of the list; those reach the machine on their own.
+private_addresses() {
+  local interface state addresses address
+
+  while read -r interface state addresses; do
+    [[ -n $interface ]] || continue
+    for address in $addresses; do
+      case $address in
+      10.* | 192.168.* | 172.1[6-9].* | 172.2[0-9].* | 172.3[01].*)
+        printf '  %s: %s\n' "$interface" "$address"
+        ;;
+      esac
+    done
+  done < <(ip -4 -brief address show scope global 2>/dev/null)
+}
+
+print_status() {
+  local enabled=0 active=0 interfaces cidr_list
+
+  if systemctl is-enabled --quiet sshd 2>/dev/null; then enabled=1; fi
+  if systemctl is-active --quiet sshd 2>/dev/null; then active=1; fi
+
+  if (( enabled && active )); then
+    echo "$(omarchy-i18n remote.statusOn)"
+    echo "$(omarchy-i18n remote.sshEnabledRunning)"
+
+    if omarchy-cmd-present ufw; then
+      printf -v cidr_list '%s, ' "${PRIVATE_CIDRS[@]}"
+      echo "$(omarchy-i18n remote.statusFirewall "${cidr_list%, }")"
+    else
+      echo "$(omarchy-i18n remote.statusFirewallNone)"
+    fi
+
+    echo "$(omarchy-i18n remote.reachableFrom)"
+    interfaces=$(private_addresses)
+    if [[ -n $interfaces ]]; then
+      printf '%s\n' "$interfaces"
+    else
+      printf '  %s\n' "$(omarchy-i18n remote.noLocalInterfaces)"
+    fi
+  elif (( enabled )); then
+    echo "$(omarchy-i18n remote.statusOff)"
+    echo "$(omarchy-i18n remote.sshEnabledNotRunning)"
+  elif (( active )); then
+    echo "$(omarchy-i18n remote.statusOff)"
+    echo "$(omarchy-i18n remote.sshRunningNotEnabled)"
+  else
+    echo "$(omarchy-i18n remote.statusOff)"
+    echo "$(omarchy-i18n remote.sshNotRunning)"
+  fi
+
+  if omarchy-runs-tailscale; then
+    echo "$(omarchy-i18n remote.tailscaleUp)"
+  else
+    echo "$(omarchy-i18n remote.tailscaleDown)"
+  fi
+}
+
+usage() {
+  echo "Usage: omarchy-remote <on|off|status>" >&2
+}
+
+case "${1:-}" in
+on)
+  omarchy-pkg-present openssh || install_openssh
+  enable_sshd
+  open_firewall
+  echo "$(omarchy-i18n remote.on)"
+  ;;
+off)
+  disable_sshd
+  close_firewall
+  echo "$(omarchy-i18n remote.off)"
+  ;;
+status)
+  print_status
+  ;;
+-h | --help)
+  echo "Usage: omarchy-remote <on|off|status>"
+  echo
+  echo "Turns remote SSH access from the local network on or off, or prints"
+  echo "its status. The firewall is only ever opened to the private networks"
+  echo "(10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16), never the internet."
+  echo "Tailscale is separate: omarchy-setup-tailscale handles it."
+  ;;
+*)
+  usage
+  exit 2
+  ;;
+esac

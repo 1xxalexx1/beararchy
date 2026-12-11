@@ -658,6 +658,12 @@
   "setup.security.sshd": {
     "label": "SSHD"
   },
+  "setup.security.remote-on": {
+    "label": "Remote On"
+  },
+  "setup.security.remote-off": {
+    "label": "Remote Off"
+  },
   "setup.security.ssh-agent": {
     "label": "SSH Agent"
   },
