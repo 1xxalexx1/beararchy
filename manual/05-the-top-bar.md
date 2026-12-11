@@ -29,6 +29,7 @@ Nearly every widget does something on left, right, and middle click, and several
 | Power | Power panel | Toggle the battery percentage | — |
 | Media | Play/pause | Cover-art popup | Middle: next · scroll: prev/next |
 | Agents | Agents panel | Launch your agent | Middle: refresh usage |
+| Tower | Open the log of the first agent run | — | Middle: refresh |
 | Tray | Hover to reveal the drawer | Right on the chevron to manage | — |
 | Omarchy update | Run the update | — | — |
 

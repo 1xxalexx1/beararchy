@@ -2,7 +2,7 @@
 
 # omarchy:summary=Night shift: night theme, saver power, calm lock, bearcub runs, then a dawn report
 # omarchy:args=<on|off|toggle|status|report|queue> [args...]
-# omarchy:examples=omarchy-night-shift on | omarchy-night-shift report | omarchy-night-shift queue specs/foo/spec.md
+# omarchy:examples=omarchy-night-shift on | omarchy-night-shift report | omarchy-night-shift report --json | omarchy-night-shift queue specs/foo/spec.md
 
 # State lives in ~/.local/state/omarchy/night-shift/. Everything the night run is
 # about to change is written to state.env BEFORE it is changed, so `off` can
@@ -26,7 +26,7 @@ usage() {
   echo "  on [--project DIR]     start the night run" >&2
   echo "  off                    restore everything and show the dawn report" >&2
   echo "  status                 print on or off, then details" >&2
-  echo "  report [--all|--since EPOCH] [--project DIR]   terminal report of bearcub runs" >&2
+  echo "  report [--json] [--all|--since EPOCH] [--project DIR]   report of bearcub runs (--json for the dawn panel)" >&2
   echo "  queue [SPEC...]        add specs to the queue, or list it" >&2
   exit 1
 }
@@ -222,11 +222,18 @@ review_line() {
   fi
 }
 
+# Joins JSON objects given as arguments into one array.
+json_list() {
+  (( $# )) || { echo '[]'; return 0; }
+  printf '%s\n' "$@" | jq -s .
+}
+
 cmd_report() {
-  local notify=0 since="" project=""
+  local notify=0 json=0 since="" project=""
   while (( $# )); do
     case $1 in
       --notify) notify=1; shift ;;
+      --json) json=1; shift ;;
       --all) since=0; shift ;;
       --since) since=${2:?--since needs an epoch}; shift 2 ;;
       --project) project=${2:?--project needs a directory}; shift 2 ;;
@@ -242,6 +249,7 @@ cmd_report() {
   [[ -z $since ]] && since=${S[started_epoch]:-0}
 
   local -a finished=() failed=() running=() waits=()
+  local -a jfinished=() jfailed=() jrunning=()
   local d name row state spec branch started frole freason prim started_epoch panel
   if [[ -d $runs_dir ]]; then
     for d in "$runs_dir"/*/; do
@@ -256,17 +264,21 @@ cmd_report() {
       case $state in
         done)
           finished+=("$name ($spec) by ${prim:-?}: $(review_line "$d"); $panel panel opinion(s)")
+          jfinished+=("$(jq -nc --arg run "$name" --arg spec "$spec" --arg branch "$branch" --arg by "${prim:-?}" --arg review "$(review_line "$d")" --argjson panel "$panel" '{run: $run, spec: $spec, branch: $branch, by: $by, review: $review, panel: $panel}')")
           waits+=("review and merge branch ${branch:-?} (run $name)")
           ;;
         failed)
           failed+=("$name ($spec): ${frole:+$frole: }${freason:-no reason recorded}")
+          jfailed+=("$(jq -nc --arg run "$name" --arg spec "$spec" --arg reason "${frole:+$frole: }${freason:-no reason recorded}" '{run: $run, spec: $spec, reason: $reason}')")
           waits+=("look at failed run $name")
           ;;
         running)
           running+=("$name ($spec) is still running")
+          jrunning+=("$(jq -nc --arg run "$name" --arg spec "$spec" '{run: $run, spec: $spec}')")
           ;;
         *)
           failed+=("$name ($spec): unknown state '$state'")
+          jfailed+=("$(jq -nc --arg run "$name" --arg spec "$spec" --arg reason "unknown state '$state'" '{run: $run, spec: $spec, reason: $reason}')")
           ;;
       esac
     done
@@ -280,6 +292,18 @@ cmd_report() {
   fi
 
   local ran=$(( ${#finished[@]} + ${#failed[@]} + ${#running[@]} )) item
+  if (( json )); then
+    # One object: counts and lists, nothing translated, for the dawn panel.
+    local jwaits='[]'
+    (( ${#waits[@]} )) && jwaits=$(printf '%s\n' "${waits[@]}" | jq -R . | jq -s .)
+    jq -n --argjson ran "$ran" --argjson since "$since" \
+      --argjson finished "$(json_list ${jfinished[@]+"${jfinished[@]}"})" \
+      --argjson failed "$(json_list ${jfailed[@]+"${jfailed[@]}"})" \
+      --argjson running "$(json_list ${jrunning[@]+"${jrunning[@]}"})" \
+      --argjson waits "$jwaits" \
+      '{ran: $ran, since: $since, finished: $finished, failed: $failed, running: $running, waits: $waits}'
+    return 0
+  fi
   echo "Night shift report"
   if (( ran == 0 )); then
     if [[ -d $runs_dir ]]; then
@@ -298,6 +322,7 @@ cmd_report() {
     summary=$(omarchy-i18n nightShift.report.summary "${#finished[@]}" "${#failed[@]}" "${#running[@]}" "${#waits[@]}")
     (( ran == 0 )) && summary=$(omarchy-i18n nightShift.report.nothing)
     omarchy-notification-send "$(omarchy-i18n nightShift.report.title)" "$summary" --exec omarchy-launch-floating-terminal-with-presentation omarchy-night-shift report >/dev/null 2>&1 || true
+    omarchy-shell -q shell summon omarchy.dawn-report >/dev/null 2>&1 || true
   fi
   return 0
 }

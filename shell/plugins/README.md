@@ -31,6 +31,7 @@ User-installed plugins live alongside these conceptually but on disk under
 | Tailscale     | `omarchy.tailscale`       | `bar-widget`            | `panels/tailscale/Panel.qml`          |
 | Agents   | `omarchy.agents`     | `bar-widget`            | `agents/Panel.qml`               |
 | Tower HUD     | `omarchy.tower-hud`       | `bar-widget`            | `tower-hud/BarWidget.qml`             |
+| Dawn report   | `omarchy.dawn-report`     | `overlay`               | `dawn-report/DawnReport.qml`          |
 | Local models | `omarchy.local-models` | `service`           | `local-models/Models.qml`             |
 | Weather       | `omarchy.weather`         | `bar-widget`            | `panels/weather/BarWidget.qml`        |
 | Media         | `omarchy.media`           | `service`, `bar-widget` | `services/media/Service.qml`, `services/media/BarWidget.qml` |

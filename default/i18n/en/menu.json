@@ -39,6 +39,19 @@
   "system.screensaver": {
     "label": "Screensaver"
   },
+  "system.night-shift": {
+    "label": "Night Shift",
+    "description": "Night theme, calm lock, bearcub runs, then a dawn report"
+  },
+  "system.night-shift.on": {
+    "label": "Night Shift On"
+  },
+  "system.night-shift.off": {
+    "label": "Night Shift Off"
+  },
+  "system.night-shift.report": {
+    "label": "Dawn Report"
+  },
   "system.lock": {
     "label": "Lock"
   },
@@ -667,6 +680,14 @@
   },
   "setup.security.remote-off": {
     "label": "Remote Off"
+  },
+  "setup.security.remote-agent-setup": {
+    "label": "Remote Agent Setup",
+    "description": "Let an AI agent on another machine in over Tailscale"
+  },
+  "setup.security.remote-agent-remove": {
+    "label": "Remote Agent Remove",
+    "description": "Undo the remote agent setup"
   },
   "setup.security.ssh-agent": {
     "label": "SSH Agent"
