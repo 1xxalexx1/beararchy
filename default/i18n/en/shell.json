@@ -301,6 +301,7 @@
   "dawnReport.finished": "Finished",
   "dawnReport.failed": "Failed",
   "dawnReport.running": "Still running",
+  "dawnReport.stale": "Stale",
   "dawnReport.waits": "Waits for you",
   "dock.keepInDock": "Keep in Dock",
   "dock.layout": "Layout",

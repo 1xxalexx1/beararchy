@@ -24,6 +24,7 @@ Item {
     finished: Commons.I18n.t("dawnReport.finished"),
     failed: Commons.I18n.t("dawnReport.failed"),
     running: Commons.I18n.t("dawnReport.running"),
+    stale: Commons.I18n.t("dawnReport.stale"),
     waits: Commons.I18n.t("dawnReport.waits")
   })
 

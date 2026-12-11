@@ -5,14 +5,26 @@
 
 # Reads <project>/.bearcub/runs/<spec>-<timestamp>/state.json (written by
 # `bearcub conductor run`) and prints one JSON object:
-#   { counts: {working, idle, waiting, failed, unknown}, agents: [...], problems: [...] }
+#   { counts: {working, idle, waiting, stale, failed, unknown}, agents: [...], problems: [...] }
 #
 # State mapping (bearcub's own vocabulary on the left):
 #   running                            -> working
 #   done                               -> idle
 #   failed                             -> failed
-#   waiting | blocked | needs_approval -> waiting   (bearcub does not write these yet)
+#   waiting | blocked | needs_approval -> waiting   (red in the HUD)
 #   anything else                      -> unknown
+#
+# Staleness (bearcub's rule, docs/features/conductor.md): a run whose state is
+# running or waiting and whose updated_at heartbeat is older than 2 minutes lost
+# its conductor. It is reported as state "stale" (stale: true; raw_state keeps
+# what the file says) and is not counted as working or waiting. A file without
+# updated_at (older bearcub) is never stale. A stale run older than --max-age is
+# left out like a finished one.
+#
+# Each agent also carries `verdict` (the reviewer's approve|changes|reject, from
+# .verdict, else .reviewer.verdict, else "") and `log`: state.json's own `log`
+# when it names a file, else the newest *.log in the run directory, else
+# summary.md.
 #
 # Runs directories: the arguments, else $OMARCHY_TOWER_RUNS (colon separated),
 # else every ~/coding/*/.bearcub/runs. A missing directory is not an error.
@@ -43,6 +55,7 @@ fi
 
 now=${OMARCHY_TOWER_NOW:-$(date +%s)}
 max_age=$((max_age_hours * 3600))
+stale_after=120
 agents='[]'
 problems='[]'
 
@@ -59,11 +72,11 @@ for dir in "${dirs[@]}"; do
     state_file=$run/state.json
     [[ -e $state_file ]] || continue
 
-    fields=$(jq -r 'if type == "object" then [.state // "", .spec // "", .phase // "", .started_at // "", .failed_reason // "", (.primary.harness // "")] | map(tostring | gsub("[\\t\\n]"; " ")) | join("\u001f") else error("not an object") end' "$state_file" 2>/dev/null) || {
+    fields=$(jq -r 'if type == "object" then [.state // "", .spec // "", .phase // "", .started_at // "", .failed_reason // "", (.primary.harness // ""), (.updated_at // ""), (.log // ""), (.verdict // .reviewer.verdict // "")] | map(tostring | gsub("[\\t\\n]"; " ")) | join("\u001f") else error("not an object") end' "$state_file" 2>/dev/null) || {
       add_problem "$run" "unreadable state.json"
       continue
     }
-    IFS=$'\037' read -r raw spec phase started reason harness <<<"$fields"
+    IFS=$'\037' read -r raw spec phase started reason harness updated state_log verdict <<<"$fields"
 
     case $raw in
     running) state=working ;;
@@ -80,6 +93,14 @@ for dir in "${dirs[@]}"; do
     age=$((now - started_s))
     ((age < 0)) && age=0
 
+    stale=false
+    if [[ $state == working || $state == waiting ]] && [[ -n $updated ]] && updated_s=$(date -d "$updated" +%s 2>/dev/null); then
+      if ((now - updated_s > stale_after)); then
+        stale=true
+        state=stale
+      fi
+    fi
+
     if [[ $state != working && $state != waiting ]] && ((age > max_age)); then
       continue
     fi
@@ -88,7 +109,9 @@ for dir in "${dirs[@]}"; do
 
     log=""
     newest=$(ls -t "$run"/*.log 2>/dev/null | head -n 1)
-    if [[ -n $newest ]]; then
+    if [[ -n $state_log && -f $state_log ]]; then
+      log=$state_log
+    elif [[ -n $newest ]]; then
       log=$newest
     elif [[ -f $run/summary.md ]]; then
       log=$run/summary.md
@@ -96,17 +119,17 @@ for dir in "${dirs[@]}"; do
 
     agents=$(jq -c --arg id "$(basename -- "$run")" --arg spec "$spec" --arg state "$state" --arg raw "$raw" \
       --arg phase "$phase" --arg harness "$harness" --arg reason "$reason" --arg log "$log" \
-      --arg run "$run" --argjson age "$age" \
-      '. + [{id: $id, spec: $spec, state: $state, raw_state: $raw, phase: $phase, harness: $harness, reason: $reason, age_s: $age, log: $log, run_dir: $run}]' <<<"$agents")
+      --arg run "$run" --arg verdict "$verdict" --argjson stale "$stale" --argjson age "$age" \
+      '. + [{id: $id, spec: $spec, state: $state, raw_state: $raw, stale: $stale, phase: $phase, harness: $harness, reason: $reason, verdict: $verdict, age_s: $age, log: $log, run_dir: $run}]' <<<"$agents")
   done
 done
 
-# Needs attention first, then working, idle, failed, unknown; newest first inside a state.
+# Needs attention first, then working, stale, idle, failed, unknown; newest first inside a state.
 jq -n -c --argjson agents "$agents" --argjson problems "$problems" '
-  def rank: {waiting: 0, working: 1, idle: 2, failed: 3, unknown: 4}[.state];
+  def rank: {waiting: 0, working: 1, stale: 2, idle: 3, failed: 4, unknown: 5}[.state];
   ($agents | sort_by([rank, .age_s])) as $sorted
   | {
-      counts: (["working", "idle", "waiting", "failed", "unknown"] | map(. as $k | {key: $k, value: ($sorted | map(select(.state == $k)) | length)}) | from_entries),
+      counts: (["working", "idle", "waiting", "stale", "failed", "unknown"] | map(. as $k | {key: $k, value: ($sorted | map(select(.state == $k)) | length)}) | from_entries),
       agents: $sorted,
       problems: $problems
     }'
