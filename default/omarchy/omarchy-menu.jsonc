@@ -23,6 +23,7 @@
 
   // Root Menu
   "apps": {"icon":"󰀻","label":"Apps","aliases":["app","applications"],"provider":"apps","action":"omarchy-shell omarchy.dock apps"},
+  "ask-the-tower": {"icon":"󱚤","label":"Ask the tower","description":"Turn a wish into a bearconfig plan","action":"omarchy-ask-the-tower --prompt"},
   "appearance": {"icon":"󰏘","label":"Appearance","aliases":["style"]},
   "trigger": {"icon":"󱓞","label":"Trigger"},
   "setup": {"icon":"","label":"Setup","aliases":["settings"]},

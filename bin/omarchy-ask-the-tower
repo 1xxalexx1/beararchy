@@ -1,0 +1,16 @@
+#!/bin/bash
+
+# omarchy:summary=Turn a plain-English wish into a validated bearconfig plan
+# omarchy:args=[--prompt] [--harness NAME] [--yes] "<wish>"
+# omarchy:examples=omarchy ask the-tower "install blender" | omarchy-ask-the-tower "set up a dev machine"
+
+set -euo pipefail
+
+if [[ -n ${OMARCHY_PATH:-} && -f $OMARCHY_PATH/default/ask-the-tower/ask_the_tower.py ]]; then
+  helper="$OMARCHY_PATH/default/ask-the-tower/ask_the_tower.py"
+else
+  script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+  helper="${script_dir%/bin}/default/ask-the-tower/ask_the_tower.py"
+fi
+
+exec python3 "$helper" "$@"

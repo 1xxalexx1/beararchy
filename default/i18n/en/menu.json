@@ -5,6 +5,10 @@
   "apps": {
     "label": "Apps"
   },
+  "ask-the-tower": {
+    "label": "Ask the tower",
+    "description": "Turn a wish into a bearconfig plan"
+  },
   "learn": {
     "label": "Learn"
   },
