@@ -238,16 +238,26 @@ run_one() {
   local name start end elapsed_ms
   name=$(basename "$test")
   local status=0
+  local file_timeout="${OMARCHY_TEST_FILE_TIMEOUT:-900}"
   read -r start _ </proc/uptime
+  # Each file runs in its own session without a controlling terminal, and
+  # under a hard timeout. Tests spawn interactive shells (dev-env-path) and
+  # pty fixtures of their own; on a session that has a terminal, an
+  # interactive shell's job-control setup would stop the runner's whole
+  # background process group and stall the suite forever. Without a terminal
+  # it just reports no job control, which those tests already silence. A
+  # hung file fails as a timeout instead of holding the pool open.
   if [[ $use_comp == "1" && -n $HEADLESS_RT ]]; then
     XDG_RUNTIME_DIR="$HEADLESS_RT" \
     WAYLAND_DISPLAY="$HEADLESS_WL" \
     HYPRLAND_INSTANCE_SIGNATURE="$HEADLESS_SIG" \
     DBUS_SESSION_BUS_ADDRESS="$HEADLESS_DBUS" \
     OMARCHY_TEST_HEADLESS_ACTIVE=1 \
+      setsid -w timeout --kill-after=15s "$file_timeout" \
       bash "$test" >"$workdir/$name.out" 2>&1 || status=$?
   else
     OMARCHY_TEST_HEADLESS_ACTIVE="${OMARCHY_TEST_HEADLESS_ACTIVE:-${HEADLESS_RT:+1}}" \
+      setsid -w timeout --kill-after=15s "$file_timeout" \
       bash "$test" >"$workdir/$name.out" 2>&1 || status=$?
   fi
   read -r end _ </proc/uptime
@@ -255,6 +265,11 @@ run_one() {
   (( elapsed_ms < 0 )) && elapsed_ms=0
   printf '%d\n' "$elapsed_ms" >"$workdir/$name.time"
   echo "$status" >"$workdir/$name.code"
+  # A test can exit 124 from a timeout of its own, so say this only when the
+  # file really spent the whole per-file budget.
+  if (( elapsed_ms >= file_timeout * 1000 )); then
+    printf '\n[test/shell] %s hit the %ss per-file timeout and was killed\n' "$name" "$file_timeout" >>"$workdir/$name.out"
+  fi
 }
 export -f run_one
 export workdir HEADLESS_RT HEADLESS_WL HEADLESS_SIG HEADLESS_DBUS
