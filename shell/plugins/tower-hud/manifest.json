@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "id": "omarchy.tower-hud",
+  "name": "Tower HUD",
+  "version": "1.0.0",
+  "author": "Beararchy",
+  "license": "MIT",
+  "description": "A tower glyph with one window per bearcub conductor run: lit working, dim idle, red waiting, grey failed.",
+  "kinds": ["bar-widget"],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Tower HUD",
+    "description": "One window per bearcub agent run. Hover lists the runs; click opens the log.",
+    "category": "AI",
+    "aliases": ["tower", "bearcub"],
+    "allowMultiple": false
+  }
+}

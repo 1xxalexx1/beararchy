@@ -1,0 +1,112 @@
+#!/bin/bash
+
+# omarchy:summary=Print the state of bearcub conductor runs as JSON for the tower HUD
+# omarchy:args=[--max-age=<hours>] [runs-dir...]
+
+# Reads <project>/.bearcub/runs/<spec>-<timestamp>/state.json (written by
+# `bearcub conductor run`) and prints one JSON object:
+#   { counts: {working, idle, waiting, failed, unknown}, agents: [...], problems: [...] }
+#
+# State mapping (bearcub's own vocabulary on the left):
+#   running                            -> working
+#   done                               -> idle
+#   failed                             -> failed
+#   waiting | blocked | needs_approval -> waiting   (bearcub does not write these yet)
+#   anything else                      -> unknown
+#
+# Runs directories: the arguments, else $OMARCHY_TOWER_RUNS (colon separated),
+# else every ~/coding/*/.bearcub/runs. A missing directory is not an error.
+# Finished runs older than --max-age hours (default 24) are left out; running
+# and waiting ones are always shown. Unreadable state files go to "problems".
+# $OMARCHY_TOWER_NOW (epoch seconds) overrides the clock, for tests.
+
+max_age_hours=24
+dirs=()
+for arg in "$@"; do
+  case $arg in
+  --max-age=*) max_age_hours="${arg#--max-age=}" ;;
+  *) dirs+=("$arg") ;;
+  esac
+done
+
+[[ $max_age_hours =~ ^[0-9]+$ ]] || max_age_hours=24
+
+if ((${#dirs[@]} == 0)); then
+  if [[ -n ${OMARCHY_TOWER_RUNS:-} ]]; then
+    IFS=: read -ra dirs <<<"$OMARCHY_TOWER_RUNS"
+  else
+    shopt -s nullglob
+    dirs=("$HOME"/coding/*/.bearcub/runs)
+    shopt -u nullglob
+  fi
+fi
+
+now=${OMARCHY_TOWER_NOW:-$(date +%s)}
+max_age=$((max_age_hours * 3600))
+agents='[]'
+problems='[]'
+
+add_problem() {
+  problems=$(jq -c --arg run "$1" --arg error "$2" '. + [{run_dir: $run, error: $error}]' <<<"$problems")
+}
+
+for dir in "${dirs[@]}"; do
+  [[ -d $dir ]] || continue
+
+  for run in "$dir"/*/; do
+    run=${run%/}
+    [[ -d $run ]] || continue
+    state_file=$run/state.json
+    [[ -e $state_file ]] || continue
+
+    fields=$(jq -r 'if type == "object" then [.state // "", .spec // "", .phase // "", .started_at // "", .failed_reason // "", (.primary.harness // "")] | map(tostring | gsub("[\\t\\n]"; " ")) | join("\u001f") else error("not an object") end' "$state_file" 2>/dev/null) || {
+      add_problem "$run" "unreadable state.json"
+      continue
+    }
+    IFS=$'\037' read -r raw spec phase started reason harness <<<"$fields"
+
+    case $raw in
+    running) state=working ;;
+    done) state=idle ;;
+    failed) state=failed ;;
+    waiting | blocked | needs_approval) state=waiting ;;
+    *) state=unknown ;;
+    esac
+
+    if [[ -z $started ]] || ! started_s=$(date -d "$started" +%s 2>/dev/null); then
+      add_problem "$run" "missing or bad started_at"
+      continue
+    fi
+    age=$((now - started_s))
+    ((age < 0)) && age=0
+
+    if [[ $state != working && $state != waiting ]] && ((age > max_age)); then
+      continue
+    fi
+
+    [[ -n $spec ]] || spec=$(basename -- "$run")
+
+    log=""
+    newest=$(ls -t "$run"/*.log 2>/dev/null | head -n 1)
+    if [[ -n $newest ]]; then
+      log=$newest
+    elif [[ -f $run/summary.md ]]; then
+      log=$run/summary.md
+    fi
+
+    agents=$(jq -c --arg id "$(basename -- "$run")" --arg spec "$spec" --arg state "$state" --arg raw "$raw" \
+      --arg phase "$phase" --arg harness "$harness" --arg reason "$reason" --arg log "$log" \
+      --arg run "$run" --argjson age "$age" \
+      '. + [{id: $id, spec: $spec, state: $state, raw_state: $raw, phase: $phase, harness: $harness, reason: $reason, age_s: $age, log: $log, run_dir: $run}]' <<<"$agents")
+  done
+done
+
+# Needs attention first, then working, idle, failed, unknown; newest first inside a state.
+jq -n -c --argjson agents "$agents" --argjson problems "$problems" '
+  def rank: {waiting: 0, working: 1, idle: 2, failed: 3, unknown: 4}[.state];
+  ($agents | sort_by([rank, .age_s])) as $sorted
+  | {
+      counts: (["working", "idle", "waiting", "failed", "unknown"] | map(. as $k | {key: $k, value: ($sorted | map(select(.state == $k)) | length)}) | from_entries),
+      agents: $sorted,
+      problems: $problems
+    }'
