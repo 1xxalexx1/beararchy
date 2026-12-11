@@ -42,7 +42,18 @@ class AskTheTowerTestCase(unittest.TestCase):
 
         # Symlink the real bin/bearconfig so tests exercise real validation,
         # capture, profiles, dry-run planning, and apply.
-        os.symlink(BEARCONFIG, self.stub_bin / "bearconfig")
+        # The wrapper forces the pacman backend for apply/capture so the tests
+        # (which stub pacman helpers) do not depend on the host's /etc/os-release.
+        wrapper = self.stub_bin / "bearconfig"
+        wrapper.write_text(
+            "#!%s\n"
+            "import os, sys\n"
+            "args = sys.argv[1:]\n"
+            "if args and args[0] in ('apply', 'capture') and '--backend' not in args:\n"
+            "    args += ['--backend', 'pacman']\n"
+            "os.execv(sys.executable, [sys.executable, %r, *args])\n" % (self.python_bin, str(BEARCONFIG))
+        )
+        wrapper.chmod(0o755)
         os.symlink(BIN_SCRIPT, self.stub_bin / "omarchy-ask-the-tower")
 
         # Default fake system helpers driven by bearconfig.
