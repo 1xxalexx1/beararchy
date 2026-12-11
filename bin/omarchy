@@ -887,7 +887,7 @@ show_group_list() {
 
 show_main_help() {
   cat <<'EOF'
-Omarchy command center
+Beararchy command center
 
 Usage:
   omarchy <command> [args...]
@@ -1473,7 +1473,7 @@ dispatch_or_help() {
     return 0
   fi
 
-  echo "Unknown Omarchy command: omarchy ${args[*]}" >&2
+  echo "Unknown Beararchy command: omarchy ${args[*]}" >&2
   suggestion=$(suggest_command "${args[0]}")
   if [[ -n $suggestion ]]; then
     echo "Did you mean: omarchy $suggestion ?" >&2

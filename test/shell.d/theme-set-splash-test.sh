@@ -259,8 +259,8 @@ Item {
     function sampleBands() {
       waitForRendering(canvas)
       const img = grabImage(canvas)
-      // Left vertical stem of 'O' (x=15) across the five band rows.
-      return [25, 55, 85, 125, 155].map(y => String(img.pixel(15, y)).toLowerCase())
+      // Left vertical stem of 'B' (x=7) across the five band rows.
+      return [25, 55, 85, 125, 155].map(y => String(img.pixel(7, y)).toLowerCase())
     }
 
     function test_matches_shutdown_icon_bands() {

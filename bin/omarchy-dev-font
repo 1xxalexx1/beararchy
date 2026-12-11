@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-# omarchy:summary=Add branded glyphs to the Omarchy icon font
+# omarchy:summary=Add branded glyphs to the icon font
 # omarchy:subcommand=list [--font <path>] — Show the marks the font carries
 # omarchy:subcommand=add <name> <svg-file-or-url> [--codepoint <codepoint>] [--font <path>] — Append a mark from a monochrome SVG
 # omarchy:examples=omarchy dev font list | omarchy dev font add ollama https://simpleicons.org/icons/ollama.svg

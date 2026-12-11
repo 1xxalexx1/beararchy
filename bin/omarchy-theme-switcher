@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# omarchy:summary=Open the Omarchy theme switcher
+# omarchy:summary=Open the Beararchy theme switcher
 
 print_rows=false
 

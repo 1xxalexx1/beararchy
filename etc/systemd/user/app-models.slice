@@ -3,7 +3,7 @@
 # CPUWeight=20 lets interactive browsers, terminals, and editors in app.slice
 # (CPUWeight=100) stay responsive when local models run at full blast.
 [Unit]
-Description=Omarchy Local AI Models Slice
+Description=Beararchy Local AI Models Slice
 Before=slices.target
 
 [Slice]

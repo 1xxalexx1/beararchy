@@ -15,10 +15,10 @@ jq -r '.vaults | values[].path' ~/.config/obsidian/obsidian.json 2>/dev/null | w
 
   [[ -f $theme_dir/manifest.json ]] || cat >"$theme_dir/manifest.json" <<'EOF'
 {
-  "name": "Omarchy",
+  "name": "Beararchy",
   "version": "1.0.0",
   "minAppVersion": "0.16.0",
-  "description": "Automatically syncs with your current Omarchy system theme colors and fonts",
+  "description": "Automatically syncs with your current Beararchy system theme colors and fonts",
   "author": "Omarchy",
   "authorUrl": "https://omarchy.org"
 }

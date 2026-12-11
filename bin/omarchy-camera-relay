@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# omarchy:summary=Run the userland v4l2-relayd webcam relay with Omarchy camera tuning
+# omarchy:summary=Run the userland v4l2-relayd webcam relay with Beararchy camera tuning
 # omarchy:hidden=true
 
 set -euo pipefail

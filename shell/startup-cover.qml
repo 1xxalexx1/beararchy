@@ -188,8 +188,8 @@ ShellRoot {
           id: logo
           active: !root.setupPicture
           anchors.centerIn: parent
-          width: Math.min(810, Math.max(0, parent.width / cover.splashUnit - 80)) * cover.splashUnit
-          height: width * 19 / 81
+          width: Math.min(1060, Math.max(0, parent.width / cover.splashUnit - 80)) * cover.splashUnit
+          height: width * 14 / 106
           source: Util.fileUrl(Quickshell.env("OMARCHY_PATH") + "/default/splash/ui/Logo.qml")
           onLoaded: item.color = Qt.binding(() => Commons.Color.splashAccent)
         }

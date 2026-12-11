@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# omarchy:summary=Sync the generated Omarchy Pi theme
+# omarchy:summary=Sync the generated Pi theme
 # omarchy:args=[--activate]
 # omarchy:hidden=true
 

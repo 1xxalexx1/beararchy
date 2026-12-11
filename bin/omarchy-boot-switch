@@ -56,7 +56,7 @@ LOADER_PATH="\\EFI\\systemd\\systemd-boot$EFI_ARCH.efi"
 FALLBACK=EFI/BOOT/BOOT${EFI_ARCH^^}.EFI
 # Beside an XBOOTLDR partition the ESP is Windows', whose fallback stays its own.
 [[ $BOOT == "$ESP" ]] || FALLBACK=""
-LOADER_LABEL="Omarchy Boot"
+LOADER_LABEL="Beararchy Boot"
 # Runs as root from a system unit, a pacman hook and the installer's chroot,
 # none of which has the session's OMARCHY_PATH, like omarchy-apply-system.
 BOOT_DEFAULTS=${OMARCHY_PATH:-/usr/share/omarchy}/default/boot
@@ -311,7 +311,7 @@ preflight() {
     else
       note "\"$entry\" won't be in systemd-boot's menu; start it from the firmware's boot menu instead."
     fi
-  done < <(sed -n 's#^/+\{0,1\}\([^/].*\)$#\1#p' "$ESP/limine.conf" 2>/dev/null | grep -vxE 'Omarchy|Snapshots|EFI fallback' || true)
+  done < <(sed -n 's#^/+\{0,1\}\([^/].*\)$#\1#p' "$ESP/limine.conf" 2>/dev/null | grep -vxE 'Omarchy|Beararchy|Snapshots|EFI fallback' || true)
 
   check_cmdline
 }
@@ -577,7 +577,7 @@ boot_id() {
   cat "$BOOT_ID_FILE"
 }
 
-# The "Omarchy Boot" entry first, the machine's other entries after it in their order.
+# The "Beararchy Boot" entry first, the machine's other entries after it in their order.
 loader_first() {
   efibootmgr --quiet --bootorder "$1$(boot_order | tr ',' '\n' | grep -vx "$1" | sed 's/^/,/' | tr -d '\n')"
 }

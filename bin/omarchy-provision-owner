@@ -438,7 +438,7 @@ greeter_screen() {
     rows=$(stty size 2>/dev/null </dev/tty | awk '{print $1}')
     [[ $rows =~ ^[0-9]+$ ]] || rows=${LINES:-24}
 
-    tagline=${OMARCHY_OEM_TAGLINE:-"Beautiful, Fun & Agentic Linux by DHH"}
+    tagline=${OMARCHY_OEM_TAGLINE:-"Beautiful, Fun & Agentic Linux"}
     hint="Press Return to Start Setup"
 
     printf '%s%s' "$HIDE_CURSOR" "$CLEAR"
@@ -1268,7 +1268,7 @@ reset_limine_config() {
       /^\/[^\/]/ { flush(); in_entry = 1 }
       !in_entry { next }
       {
-        if ($0 == "/+Omarchy") image_entry = 1
+        if ($0 == "/+Omarchy" || $0 == "/+Beararchy") image_entry = 1
         if (/^comment: machine-id=/) has_id = 1
         if (/^[[:space:]]*path: boot\(\):\/EFI\/Linux\/omarchy_/) image_uki = 1
         if (id != "" && /^comment: machine-id=/ && $0 ~ ("machine-id=" id "([[:space:]]|$)")) is_ours = 1
