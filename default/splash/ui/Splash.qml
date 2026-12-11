@@ -70,8 +70,8 @@ PanelWindow {
     id: logo
     anchors.centerIn: parent
     // Narrower than the logo on a portrait screen at scale 2.
-    width: Math.min(810, parent.width - 80)
-    height: width * 19 / 81
+    width: Math.min(1060, parent.width - 80)
+    height: width * 14 / 106
     color: window.colors.accent
   }
 

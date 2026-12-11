@@ -1,6 +1,6 @@
 # Beararchy
 
-Beararchy is a bear-flavoured, de-bloated fork of [Omarchy](https://omarchy.org), the Arch + Hyprland distribution by DHH (upstream: [omacom/omarchy](https://github.com/omacom/omarchy), MIT). No web-app launchers, no Basecamp/HEY, Zen as the default browser, Herdr Desktop on SUPER+RETURN, a ready Neovim config and the bear branding. Install it on top of an Omarchy system (clone it to `~/omarchy`, then `omarchy-channel-set dev`); see [docs/install.md](docs/install.md). (The [Beararchy ISO](https://github.com/1xxalexx1/beararchy-iso) still installs stock Omarchy.)
+Beararchy is a bear-flavoured, de-bloated fork of [Omarchy](https://omarchy.org), the Arch + Hyprland distribution by DHH (upstream: [omacom/omarchy](https://github.com/omacom/omarchy), MIT). No web-app launchers, no Basecamp/HEY, Zen as the default browser, Herdr Desktop on SUPER+RETURN, a ready Neovim config and the bear branding. Install it on top of an Omarchy system (clone it to `~/omarchy`, then `omarchy-channel-set dev`); see [docs/install.md](docs/install.md). The [Beararchy ISO](https://github.com/1xxalexx1/beararchy-iso) carries the Beararchy runtime and applies setup at first login.
 
 Read more at [omarchy.org](https://omarchy.org).
 

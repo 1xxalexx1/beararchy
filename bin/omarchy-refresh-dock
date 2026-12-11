@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# omarchy:summary=Reset the dock to the Omarchy default settings and pinned apps (backs up your shell.json).
+# omarchy:summary=Reset the dock to the Beararchy default settings and pinned apps (backs up your shell.json).
 
 set -euo pipefail
 

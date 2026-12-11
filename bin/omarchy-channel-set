@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# omarchy:summary=Set the Omarchy package channel.
+# omarchy:summary=Set the Beararchy package channel.
 # omarchy:args=<stable|rc|edge|dev>
 # omarchy:requires-sudo=true
 
@@ -139,7 +139,7 @@ source "$OMARCHY_PATH/install/helpers/pacman.sh"
 platform=$(omarchy-hw-platform) || fail "Cannot tell this machine's platform; nothing changed."
 templates=$(omarchy_pacman_templates "$platform") || exit 1
 [[ -f $templates/pacman-$pacman_channel.conf && -f $templates/mirrorlist-$pacman_channel ]] ||
-  fail "Omarchy has no $pacman_channel channel for $platform; nothing changed."
+  fail "Beararchy has no $pacman_channel channel for $platform; nothing changed."
 
 # sudo remembers a password per terminal and script(1) opens a new one, so start
 # the update's log here: the update this hands off to then asks no second time.

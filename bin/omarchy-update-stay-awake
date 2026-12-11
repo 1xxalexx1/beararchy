@@ -258,7 +258,7 @@ process_has_token() {
   local process_pid="$1"
   local token="$2"
   local argument=""
-  local expected="--why=Omarchy update in progress [$token]"
+  local expected="--why=Beararchy update in progress [$token]"
 
   [[ -r /proc/$process_pid/cmdline ]] || return 1
   while IFS= read -r -d '' argument; do
@@ -463,7 +463,7 @@ start_locked() {
   # systemd-inhibit reports a child killed by a signal as an error.
   local hold_command=(
     /usr/bin/systemd-inhibit --what=sleep:idle --who=omarchy-update
-    --why="Omarchy update in progress [$token]" --mode=block
+    --why="Beararchy update in progress [$token]" --mode=block
     /usr/bin/setpriv --reuid "$caller_uid" --regid "$(/usr/bin/id -g)" --clear-groups
     /usr/bin/bash -p -c '
       set -e
@@ -493,7 +493,7 @@ start_locked() {
       trap "kill \$!; exit 0" TERM
       /usr/bin/sleep infinity &
       wait
-    ' "--why=Omarchy update in progress [$token]" "$state_dir" "$token" "$caller_uid" "$launch_control_file"
+    ' "--why=Beararchy update in progress [$token]" "$state_dir" "$token" "$caller_uid" "$launch_control_file"
   )
 
   if (( EUID == 0 )); then

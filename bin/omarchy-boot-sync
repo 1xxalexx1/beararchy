@@ -485,7 +485,7 @@ snapshot_details() {
 # --- building ------------------------------------------------------------------------
 
 osrel() { # pretty-name order
-  printf 'NAME="Omarchy"\nID=omarchy\nIMAGE_ID=omarchy\nPRETTY_NAME="%s"\nIMAGE_VERSION=%s\n' "$1" "$2"
+  printf 'NAME="Beararchy"\nID=omarchy\nIMAGE_ID=omarchy\nPRETTY_NAME="%s"\nIMAGE_VERSION=%s\n' "$1" "$2"
 }
 
 # One profile per line of the profile list: ID, PRETTY, TITLE, ORDER, CMDLINE
@@ -819,9 +819,9 @@ render_secure_boot_entries() {
     wanted_img[$next_prev]=1
     kver=$(image_get "$next_prev" KVER)
     conf_name=$(type1_conf_name "$ns" "$next_prev" "previous")
-    publish_type1_conf "$ns" "$next_prev" "previous" "Omarchy (previous)" "$kver" "$(cmdline_with_secure_boot "$(image_get "$next_prev" CMDLINE)")"
+    publish_type1_conf "$ns" "$next_prev" "previous" "Beararchy (previous)" "$kver" "$(cmdline_with_secure_boot "$(image_get "$next_prev" CMDLINE)")"
     wanted_conf[$conf_name]=1
-    entries+=("$(printf 'omarchy-previous	%s	Omarchy (previous — %s)' "$conf_name" "$kver")")
+    entries+=("$(printf 'omarchy-previous	%s	Beararchy (previous — %s)' "$conf_name" "$kver")")
   fi
 
   printf '%s
@@ -925,21 +925,21 @@ cmd_sync() {
       log "no boot image stored for $pkgbase $kver; run omarchy-boot-rebuild"
       continue
     fi
-    local pretty=Omarchy
-    [[ $pkgbase == "$preferred" ]] || pretty="Omarchy ($pkgbase)"
+    local pretty=Beararchy
+    [[ $pkgbase == "$preferred" ]] || pretty="Beararchy ($pkgbase)"
     local this_order=$order
     [[ $pkgbase == "$preferred" ]] && this_order=1000000
     profiles[$image]+=$(printf 'omarchy\x1f%s\x1f\x1f%s\x1f%s' "$pretty" "$this_order" "$(image_get "$image" CMDLINE)")$'\n'
     order=$((order - 1))
   done < <(root_kernels "$(live_root)")
 
-  # Tiny Omarchy: the preferred kernel's live system as Tiny, for that boot
+  # Tiny Beararchy: the preferred kernel's live system as Tiny, for that boot
   # alone (omarchy-system-tiny reads omarchy.tiny), a way back in when
   # the desktop won't start. Never resuming a hibernated desktop, as a snapshot
   # doesn't. After the kernels, before the snapshots.
   image=$(current_image "$preferred")
   if [[ -n $image ]]; then
-    profiles[$image]+=$(printf 'omarchy-tiny\x1fTiny Omarchy\x1f\x1f500000\x1f%s' \
+    profiles[$image]+=$(printf 'omarchy-tiny\x1fTiny Beararchy\x1f\x1f500000\x1f%s' \
       "$(cmdline_without "$(image_get "$image" CMDLINE)" resume) noresume omarchy.tiny")$'\n'
   fi
 
@@ -954,7 +954,7 @@ cmd_sync() {
     if [[ -n $live_image && -d $(image_dir "$restored") ]]; then
       profiles[$live_image]+=$(printf 'omarchy-restore\x1fRestoring a snapshot\x1f\x1f0\x1f%s' \
         "$(image_get "$live_image" CMDLINE) noresume omarchy.restore=$tx")$'\n'
-      profiles[$restored]+=$(printf 'omarchy-restored\x1fOmarchy (restored)\x1f\x1f0\x1f%s' "$(image_get "$restored" CMDLINE)")$'\n'
+      profiles[$restored]+=$(printf 'omarchy-restored\x1fBeararchy (restored)\x1f\x1f0\x1f%s' "$(image_get "$restored" CMDLINE)")$'\n'
       restoring=1
     fi
   fi

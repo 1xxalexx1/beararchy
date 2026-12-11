@@ -162,7 +162,7 @@ start_identity_process() {
   local token="$1"
 
   /usr/bin/bash -c 'trap "exit 0" TERM; while :; do sleep 0.05; done' \
-    omarchy-test "--why=Omarchy update in progress [$token]" &
+    omarchy-test "--why=Beararchy update in progress [$token]" &
   identity_pid=$!
   test_processes+=("$identity_pid")
   identity_start=$(awk '{ print $22 }' "/proc/$identity_pid/stat")
@@ -331,7 +331,7 @@ token=44444444444444444444444444444444
   while [[ ! -e $1 ]]; do sleep 0.05; done
   trap "exit 0" TERM
   while :; do sleep 0.05; done
-' omarchy-retry "$retry_flag" "--why=Omarchy update in progress [$token]" &
+' omarchy-retry "$retry_flag" "--why=Beararchy update in progress [$token]" &
 retry_pid=$!
 test_processes+=("$retry_pid")
 retry_start=$(awk '{ print $22 }' "/proc/$retry_pid/stat")

@@ -98,7 +98,7 @@ sed -i 's/^CMDLINE=.*/& resume=UUID=2 resume_offset=9/' "$test_tmp/store/images/
 add_snapshot "$test_tmp/top/@" 12 live
 sync_boot
 order=$(cut -f3 "$test_tmp/store/entries" | cut -c1-12 | tr '\n' '|')
-[[ $order == "Omarchy|Tiny Omarchy|Snapshot 12 |" ]] ||
+[[ $order == "Beararchy|Tiny Beararc|Snapshot 12 |" ]] ||
   fail "Tiny Omarchy follows the live system and comes before its snapshots" "$(cat "$test_tmp/store/entries")"
 grep -qx "root=UUID=1 rootflags=subvol=@ rw resume_offset=9 noresume omarchy.tiny" "$test_tmp/ukify.log.cmdlines" ||
   fail "Tiny Omarchy boots the live command line with omarchy.tiny" "$(cat "$test_tmp/ukify.log.cmdlines")"

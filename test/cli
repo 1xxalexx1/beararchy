@@ -60,7 +60,7 @@ cleanup() {
 trap cleanup EXIT
 
 output=$("$CLI" --help)
-assert_output_contains "main help renders" "$output" "Omarchy command center"
+assert_output_contains "main help renders" "$output" "Beararchy command center"
 assert_output_contains "main help includes hardware group" "$output" "hw"
 assert_output_contains "main help includes package group" "$output" "pkg"
 if grep -Eq '^  [a-z0-9-]+[[:space:]].*\([0-9]+\)$' <<<"$output"; then
@@ -1106,7 +1106,7 @@ assert_output_contains "flag-only parent metadata does not glob against files in
 if output=$("$ROOT/bin/omarchy" '*' 2>&1); then
   fail "wildcard input must not match prefix help"
 fi
-assert_output_contains "wildcard input reports unknown command" "$output" "Unknown Omarchy command"
+assert_output_contains "wildcard input reports unknown command" "$output" "Unknown Beararchy command"
 
 # A dev-linked checkout runs bin/omarchy outside /usr/bin while separately
 # packaged binaries (such as omarchy-boot-secure) still live in /usr/bin.

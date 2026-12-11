@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# omarchy:summary=Remove Sunshine and close Omarchy-managed Moonlight streaming ports.
+# omarchy:summary=Remove Sunshine and close Beararchy-managed Moonlight streaming ports.
 # omarchy:requires-sudo=true
 
 set -e
