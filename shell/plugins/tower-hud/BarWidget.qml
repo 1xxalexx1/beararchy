@@ -7,7 +7,7 @@ import "Model.js" as Model
 
 // The tower: one window per bearcub conductor run, read from
 // omarchy-tower-status. Lit is working, dim is idle, red is waiting for
-// approval, grey is failed. Hover lists the runs; click opens the log of the
+// approval, grey is failed or stale (the conductor stopped heartbeating). Hover lists the runs; click opens the log of the
 // first run that has one in a terminal.
 BarWidget {
   id: root

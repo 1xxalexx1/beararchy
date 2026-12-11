@@ -35,12 +35,14 @@ function tooltipText(agents) {
   return agents.map(function(a) {
     var line = a.state + "  " + (a.spec || a.id) + "  " + ageLabel(a.age_s)
     if (a.state === "failed" && a.reason) line += "  (" + a.reason + ")"
+    if (a.state === "stale") line += "  (stale: no heartbeat)"
+    if (a.verdict) line += "  [" + a.verdict + "]"
     return line
   }).join("\n")
 }
 
 // The run the click opens: the first agent that needs attention, else the
-// first one with a log. The status script already sorts waiting first.
+// first one with a log (state.json's own `log` when bearcub wrote one). The status script already sorts waiting first.
 function clickTarget(agents) {
   for (var i = 0; i < agents.length; i++)
     if (agents[i].log) return agents[i]

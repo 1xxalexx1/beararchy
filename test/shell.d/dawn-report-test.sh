@@ -32,3 +32,18 @@ assertEqual(rows[3].text, 'b  —  primary: boom', 'failed line')
 assertEqual(M.rows(M.parseReport('')).length, 0, 'an empty report has no rows')
 JS
 pass "dawn report model parses and lays out the report"
+
+run_node_test <<'JS'
+const fs = require('fs')
+const source = fs.readFileSync(root + '/shell/plugins/dawn-report/Model.js', 'utf8').replace('.pragma library', '')
+const M = new Function(source + '\nreturn {parseReport, rows}')()
+
+const r = M.parseReport('{"ran":2,"finished":[],"failed":[],"running":[{"spec":"w","waiting":true}],"stale":[{"spec":"d"},7],"waits":[]}')
+assertEqual(r.stale.length, 1, 'stale entries are parsed, non-objects dropped')
+assertEqual(M.parseReport('{"ran":0}').stale.length, 0, 'a report from an older night-shift has no stale list')
+const rows = M.rows(r)
+assertDeepEqual(rows.filter((x) => x.kind === 'heading').map((x) => x.key), ['running', 'stale'], 'stale gets its own section')
+assertEqual(rows[1].text, 'w  —  waiting for input', 'waiting runs say so')
+assertEqual(rows[3].text, 'd  —  no heartbeat, conductor gone', 'stale line')
+JS
+pass "dawn report shows stale and waiting runs"

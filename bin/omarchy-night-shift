@@ -2,7 +2,7 @@
 
 # omarchy:summary=Night shift: night theme, saver power, calm lock, bearcub runs, then a dawn report
 # omarchy:args=<on|off|toggle|status|report|queue> [args...]
-# omarchy:examples=omarchy-night-shift on | omarchy-night-shift report | omarchy-night-shift report --json | omarchy-night-shift queue specs/foo/spec.md
+# omarchy:examples=omarchy-night-shift on | omarchy-night-shift report | omarchy-night-shift report --json | omarchy-night-shift queue add specs/foo/spec.md
 
 # State lives in ~/.local/state/omarchy/night-shift/. Everything the night run is
 # about to change is written to state.env BEFORE it is changed, so `off` can
@@ -13,6 +13,11 @@
 #   OMARCHY_NIGHT_SHIFT_PROJECT          project holding .bearcub/runs (default: recorded, else $OMARCHY_PATH)
 #   OMARCHY_NIGHT_SHIFT_NO_BACKGROUND=1  run the worker inline, never start the unlock watcher
 #   OMARCHY_NIGHT_SHIFT_POLL             seconds between unlock polls (default 5)
+#   OMARCHY_NIGHT_SHIFT_NOW              epoch seconds, replaces the clock for the stale-run rule
+#
+# The queue belongs to bearcub (<project>/.bearcub/queue.json, `bearcub queue`).
+# The old plain file $STATE_DIR/queue is imported into it once, then renamed to
+# queue.imported.
 
 STATE_DIR="${OMARCHY_NIGHT_SHIFT_STATE_DIR:-$HOME/.local/state/omarchy/night-shift}"
 STATE_FILE="$STATE_DIR/state.env"
@@ -27,7 +32,9 @@ usage() {
   echo "  off                    restore everything and show the dawn report" >&2
   echo "  status                 print on or off, then details" >&2
   echo "  report [--json] [--all|--since EPOCH] [--project DIR]   report of bearcub runs (--json for the dawn panel)" >&2
-  echo "  queue [SPEC...]        add specs to the queue, or list it" >&2
+  echo "  queue [list]           list the bearcub queue of the project" >&2
+  echo "  queue add SPEC...      add specs (bearcub queue add); bare SPEC... also adds" >&2
+  echo "  queue rm SPEC          remove a spec (bearcub queue rm)" >&2
   exit 1
 }
 
@@ -57,29 +64,60 @@ project_dir() {
   printf '%s\n' "${OMARCHY_NIGHT_SHIFT_PROJECT:-${S[project]:-${OMARCHY_PATH:-$PWD}}}"
 }
 
+queue_json() {
+  printf '%s/.bearcub/queue.json\n' "$(project_dir)"
+}
+
+# Number of pending (not failed) items in bearcub's queue.
 queue_count() {
-  [[ -s $QUEUE_FILE ]] || { echo 0; return; }
-  grep -c -v -E '^\s*(#|$)' "$QUEUE_FILE" || true
+  local file n
+  file=$(queue_json)
+  [[ -s $file ]] || { echo 0; return; }
+  n=$(jq -r '[.items[]? | select((.status // "") == "")] | length' "$file" 2>/dev/null) || n=0
+  echo "${n:-0}"
+}
+
+# Runs bearcub in the project directory.
+bearcub_in_project() {
+  local project
+  project=$(project_dir)
+  [[ -d $project ]] || { warn "project directory $project does not exist"; return 1; }
+  (cd "$project" && bearcub "$@")
+}
+
+# One-time import of the old plain-file queue (one spec per line) into bearcub's
+# queue. The file is renamed to queue.imported afterwards; lines bearcub refused
+# (missing spec, duplicate) are kept in queue.import-failed and warned about.
+# Without bearcub on PATH nothing is touched, so a later run can still import.
+import_legacy_queue() {
+  [[ -s $QUEUE_FILE ]] || return 0
+  command -v bearcub >/dev/null 2>&1 || { warn "bearcub not found, old queue file not imported"; return 0; }
+  local line failed=0
+  : >"$QUEUE_FILE.import-failed"
+  while IFS= read -r line; do
+    [[ $line =~ ^[[:space:]]*(#|$) ]] && continue
+    if ! bearcub_in_project queue add "$line" >/dev/null 2>&1; then
+      warn "old queue entry not imported: $line"
+      echo "$line" >>"$QUEUE_FILE.import-failed"
+      failed=1
+    fi
+  done <"$QUEUE_FILE"
+  (( failed )) || rm -f "$QUEUE_FILE.import-failed"
+  mv -f "$QUEUE_FILE" "$QUEUE_FILE.imported"
 }
 
 warn() { echo "night-shift: $*" >&2; }
 
-# Runs queued specs one by one through the unmodified bearcub CLI. It pops a spec
-# before running it, so a crash never loops on the same spec. Releases the
-# stay-awake hold when the queue is empty.
+# Runs the queue through the unmodified bearcub CLI (`bearcub queue run`: one
+# spec at a time, a failed spec stays marked in queue.json and is skipped).
+# Releases the stay-awake hold when it ends.
 cmd_worker() {
-  local project spec
   load_state
-  project=$(project_dir)
   mkdir -p "$STATE_DIR"
-  while :; do
-    spec=$(grep -v -E '^\s*(#|$)' "$QUEUE_FILE" 2>/dev/null | head -n1)
-    [[ -n $spec ]] || break
-    awk -v s="$spec" '!d && $0==s {d=1; next} {print}' "$QUEUE_FILE" >"$QUEUE_FILE.tmp" && mv -f "$QUEUE_FILE.tmp" "$QUEUE_FILE"
-    echo "== $(date -Is) bearcub conductor run $spec" >>"$STATE_DIR/worker.log"
-    (cd "$project" && bearcub conductor run "$spec") >>"$STATE_DIR/worker.log" 2>&1 ||
-      echo "== run failed: $spec" >>"$STATE_DIR/worker.log"
-  done
+  import_legacy_queue
+  echo "== $(date -Is) bearcub queue run" >>"$STATE_DIR/worker.log"
+  bearcub_in_project queue run >>"$STATE_DIR/worker.log" 2>&1 ||
+    echo "== queue run reported failures" >>"$STATE_DIR/worker.log"
   if [[ ${S[stay_changed]:-0} == 1 ]]; then
     omarchy-toggle-idle allow-idle >/dev/null 2>&1 || true
   fi
@@ -137,6 +175,7 @@ cmd_on() {
   fi
 
   local queued
+  import_legacy_queue
   queued=$(queue_count)
   if (( queued > 0 )); then
     if [[ ${S[orig_stay_awake]} == 0 ]]; then
@@ -198,18 +237,39 @@ cmd_status() {
   return 0
 }
 
+# queue [list] | add SPEC... | rm SPEC | SPEC... (old form, same as add).
+# Everything goes through bearcub, run in the project directory.
 cmd_queue() {
+  load_state
   mkdir -p "$STATE_DIR"
-  if (( $# == 0 )); then
-    [[ -f $QUEUE_FILE ]] && grep -v -E '^\s*(#|$)' "$QUEUE_FILE"
-    return 0
-  fi
-  printf '%s\n' "$@" >>"$QUEUE_FILE"
-  echo "queued: $(queue_count)"
+  import_legacy_queue
+  local sub=${1:-list} rc=0 spec
+  (( $# )) && shift
+  case $sub in
+    list) bearcub_in_project queue list ;;
+    rm)
+      (( $# == 1 )) || usage
+      bearcub_in_project queue rm "$1"
+      ;;
+    add)
+      (( $# )) || usage
+      for spec in "$@"; do bearcub_in_project queue add "$spec" || rc=1; done
+      return $rc
+      ;;
+    *)
+      for spec in "$sub" "$@"; do bearcub_in_project queue add "$spec" || rc=1; done
+      return $rc
+      ;;
+  esac
 }
 
+# $1 run dir, $2 the verdict from state.json (may be empty).
 review_line() {
-  local file="$1/review.md" verdict
+  local file="$1/review.md" verdict="${2:-}"
+  if [[ -n $verdict ]]; then
+    echo "review: verdict $verdict"
+    return
+  fi
   if [[ ! -f $file ]]; then
     echo "no review.md written"
     return
@@ -248,24 +308,42 @@ cmd_report() {
   runs_dir="$proj/.bearcub/runs"
   [[ -z $since ]] && since=${S[started_epoch]:-0}
 
-  local -a finished=() failed=() running=() waits=()
-  local -a jfinished=() jfailed=() jrunning=()
+  local -a finished=() failed=() running=() stale=() waits=()
+  local -a jfinished=() jfailed=() jrunning=() jstale=()
   local d name row state spec branch started frole freason prim started_epoch panel
+  local updated verdict pverdicts updated_epoch now_epoch=${OMARCHY_NIGHT_SHIFT_NOW:-$(date +%s)} verdict_note
   if [[ -d $runs_dir ]]; then
     for d in "$runs_dir"/*/; do
       d=${d%/}
       [[ -f $d/state.json ]] || continue
-      row=$(jq -r '[.state // "", .spec // "", .branch // "", .started_at // "", .failed_role // "", (.primary.harness // ""), .failed_reason // ""] | join("|")' "$d/state.json" 2>/dev/null) || { warn "unreadable $d/state.json"; continue; }
-      IFS='|' read -r state spec branch started frole prim freason <<<"$row"
+      row=$(jq -r '[.state // "", .spec // "", .branch // "", .started_at // "", .failed_role // "", (.primary.harness // ""), (.updated_at // ""), (.verdict // .reviewer.verdict // ""), ([.panel[]? | .verdict // empty] | join(",")), (.failed_reason // "")] | map(tostring | gsub("[|\n]"; " ")) | join("|")' "$d/state.json" 2>/dev/null) || { warn "unreadable $d/state.json"; continue; }
+      IFS='|' read -r state spec branch started frole prim updated verdict pverdicts freason <<<"$row"
       started_epoch=$(date -d "$started" +%s 2>/dev/null || echo 0)
       (( started_epoch >= since )) || continue
       name=$(basename "$d")
       panel=$(find "$d/opinions" -maxdepth 1 -name '*.md' 2>/dev/null | wc -l)
+      # bearcub's staleness rule: running or waiting with a heartbeat older than
+      # 2 minutes lost its conductor. No heartbeat (old file) is never stale.
+      if [[ $state == running || $state == waiting ]] && [[ -n $updated ]] && updated_epoch=$(date -d "$updated" +%s 2>/dev/null); then
+        (( now_epoch - updated_epoch > 120 )) && state=stale
+      fi
+      verdict_note=""
+      [[ -n $pverdicts ]] && verdict_note=" (${pverdicts//,/, })"
       case $state in
         done)
-          finished+=("$name ($spec) by ${prim:-?}: $(review_line "$d"); $panel panel opinion(s)")
-          jfinished+=("$(jq -nc --arg run "$name" --arg spec "$spec" --arg branch "$branch" --arg by "${prim:-?}" --arg review "$(review_line "$d")" --argjson panel "$panel" '{run: $run, spec: $spec, branch: $branch, by: $by, review: $review, panel: $panel}')")
+          finished+=("$name ($spec) by ${prim:-?}: $(review_line "$d" "$verdict"); $panel panel opinion(s)$verdict_note")
+          jfinished+=("$(jq -nc --arg run "$name" --arg spec "$spec" --arg branch "$branch" --arg by "${prim:-?}" --arg review "$(review_line "$d" "$verdict")" --arg verdict "$verdict" --arg pv "$pverdicts" --argjson panel "$panel" '{run: $run, spec: $spec, branch: $branch, by: $by, review: $review, verdict: $verdict, panel_verdicts: ($pv | if . == "" then [] else split(",") end), panel: $panel}')")
           waits+=("review and merge branch ${branch:-?} (run $name)")
+          ;;
+        stale)
+          stale+=("$name ($spec) is stale: no heartbeat since $updated, its conductor died")
+          jstale+=("$(jq -nc --arg run "$name" --arg spec "$spec" --arg updated "$updated" '{run: $run, spec: $spec, updated_at: $updated}')")
+          waits+=("look at stale run $name")
+          ;;
+        waiting)
+          running+=("$name ($spec) is waiting for input")
+          jrunning+=("$(jq -nc --arg run "$name" --arg spec "$spec" '{run: $run, spec: $spec, waiting: true}')")
+          waits+=("answer waiting run $name")
           ;;
         failed)
           failed+=("$name ($spec): ${frole:+$frole: }${freason:-no reason recorded}")
@@ -274,7 +352,7 @@ cmd_report() {
           ;;
         running)
           running+=("$name ($spec) is still running")
-          jrunning+=("$(jq -nc --arg run "$name" --arg spec "$spec" '{run: $run, spec: $spec}')")
+          jrunning+=("$(jq -nc --arg run "$name" --arg spec "$spec" '{run: $run, spec: $spec, waiting: false}')")
           ;;
         *)
           failed+=("$name ($spec): unknown state '$state'")
@@ -284,14 +362,16 @@ cmd_report() {
     done
   fi
 
+  local qfile
+  qfile=$(queue_json)
   if (( $(queue_count) > 0 )); then
     local q
     while IFS= read -r q; do
       waits+=("queued spec not started: $q")
-    done < <(grep -v -E '^\s*(#|$)' "$QUEUE_FILE")
+    done < <(jq -r '.items[]? | select((.status // "") == "") | .spec' "$qfile")
   fi
 
-  local ran=$(( ${#finished[@]} + ${#failed[@]} + ${#running[@]} )) item
+  local ran=$(( ${#finished[@]} + ${#failed[@]} + ${#running[@]} + ${#stale[@]} )) item
   if (( json )); then
     # One object: counts and lists, nothing translated, for the dawn panel.
     local jwaits='[]'
@@ -300,8 +380,9 @@ cmd_report() {
       --argjson finished "$(json_list ${jfinished[@]+"${jfinished[@]}"})" \
       --argjson failed "$(json_list ${jfailed[@]+"${jfailed[@]}"})" \
       --argjson running "$(json_list ${jrunning[@]+"${jrunning[@]}"})" \
+      --argjson stale "$(json_list ${jstale[@]+"${jstale[@]}"})" \
       --argjson waits "$jwaits" \
-      '{ran: $ran, since: $since, finished: $finished, failed: $failed, running: $running, waits: $waits}'
+      '{ran: $ran, since: $since, finished: $finished, failed: $failed, running: $running, stale: $stale, waits: $waits}'
     return 0
   fi
   echo "Night shift report"
@@ -315,11 +396,12 @@ cmd_report() {
   if (( ${#finished[@]} )); then echo; echo "Finished:"; for item in "${finished[@]}"; do echo "  - $item"; done; fi
   if (( ${#failed[@]} )); then echo; echo "Failed:"; for item in "${failed[@]}"; do echo "  - $item"; done; fi
   if (( ${#running[@]} )); then echo; echo "Still running:"; for item in "${running[@]}"; do echo "  - $item"; done; fi
+  if (( ${#stale[@]} )); then echo; echo "Stale (conductor gone):"; for item in "${stale[@]}"; do echo "  - $item"; done; fi
   if (( ${#waits[@]} )); then echo; echo "Waits for you:"; for item in "${waits[@]}"; do echo "  - $item"; done; fi
 
   if (( notify )); then
     local summary
-    summary=$(omarchy-i18n nightShift.report.summary "${#finished[@]}" "${#failed[@]}" "${#running[@]}" "${#waits[@]}")
+    summary=$(omarchy-i18n nightShift.report.summary "${#finished[@]}" "$(( ${#failed[@]} + ${#stale[@]} ))" "${#running[@]}" "${#waits[@]}")
     (( ran == 0 )) && summary=$(omarchy-i18n nightShift.report.nothing)
     omarchy-notification-send "$(omarchy-i18n nightShift.report.title)" "$summary" --exec omarchy-launch-floating-terminal-with-presentation omarchy-night-shift report >/dev/null 2>&1 || true
     omarchy-shell -q shell summon omarchy.dawn-report >/dev/null 2>&1 || true

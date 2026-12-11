@@ -4,7 +4,7 @@
 // them. The input is the output of `omarchy-night-shift report --json`.
 
 function emptyReport() {
-  return { ran: 0, finished: [], failed: [], running: [], waits: [] }
+  return { ran: 0, finished: [], failed: [], running: [], stale: [], waits: [] }
 }
 
 function objects(value) {
@@ -25,6 +25,7 @@ function parseReport(text) {
     finished: objects(parsed.finished),
     failed: objects(parsed.failed),
     running: objects(parsed.running),
+    stale: objects(parsed.stale),
     waits: Array.isArray(parsed.waits) ? parsed.waits.filter(function(w) { return typeof w === "string" && w !== "" }) : []
   }
 }
@@ -44,7 +45,8 @@ function rows(report) {
   section("failed", report.failed, function(r) {
     return (r.spec || r.run || "?") + "  —  " + (r.reason || "")
   })
-  section("running", report.running, function(r) { return r.spec || r.run || "?" })
+  section("running", report.running, function(r) { return (r.spec || r.run || "?") + (r.waiting ? "  —  waiting for input" : "") })
+  section("stale", report.stale, function(r) { return (r.spec || r.run || "?") + "  —  no heartbeat, conductor gone" })
   section("waits", report.waits, function(w) { return w })
   return out
 }

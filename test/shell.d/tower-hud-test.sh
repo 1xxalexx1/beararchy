@@ -26,6 +26,12 @@ assertEqual(M.tooltipText([]), 'Tower: no agents', 'empty tooltip')
 assertEqual(M.tooltipText([{state: 'failed', spec: 'g', age_s: 60, reason: 'exit 1'}, {state: 'working', id: 'r', age_s: 3}]),
   'failed  g  1m  (exit 1)\nworking  r  3s', 'tooltip lists every agent')
 
+assertEqual(M.tooltipText([{state: 'stale', spec: 's', age_s: 600}]), 'stale  s  10m  (stale: no heartbeat)', 'stale runs say so')
+assertEqual(M.tooltipText([{state: 'idle', spec: 'v', age_s: 60, verdict: 'changes'}, {state: 'idle', spec: 'w', age_s: 60, verdict: ''}]),
+  'idle  v  1m  [changes]\nidle  w  1m', 'the verdict is in the tooltip, an empty one is not')
+assertEqual(M.openLogCommand(M.clickTarget([{spec: 's', state: 'stale', log: '/r/live.log'}])),
+  "omarchy-launch-tui --title='tower: s' less +F '/r/live.log'", 'click opens the log named by state.json')
+
 assertEqual(M.clickTarget([{spec: 'a', log: ''}, {spec: 'b', log: '/l'}]).spec, 'b', 'click skips runs without a log')
 assertEqual(M.clickTarget([{spec: 'a'}]), null, 'no log, no target')
 assertEqual(M.openLogCommand(null), '', 'no target, no command')
