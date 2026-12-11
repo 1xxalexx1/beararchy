@@ -31,6 +31,7 @@ stub powerprofilesctl 'if [[ $1 == get ]]; then cat "$FAKE_PROFILE"; else echo "
 stub omarchy-toggle-idle 'echo "idle $*" >>"$CALLS"; case $1 in stay-awake) touch "$HOME/.local/state/omarchy/indicators/stay-awake";; allow-idle) rm -f "$HOME/.local/state/omarchy/indicators/stay-awake";; esac'
 stub omarchy-system-lock 'echo "lock" >>"$CALLS"'
 stub omarchy-notification-send 'echo "notify $1 | $2" >>"$CALLS"'
+stub omarchy-shell 'echo "shell $*" >>"$CALLS"'
 stub bearcub 'echo "bearcub $*" >>"$CALLS"'
 export PATH="$bin:$ROOT/bin:$PATH"
 
@@ -65,6 +66,7 @@ pass "double on is safe"
 grep -q '^active=0$' "$OMARCHY_NIGHT_SHIFT_STATE_DIR/state.env" || fail "off marks the night finished"
 grep -q 'Nothing ran: no bearcub run directory' "$test_tmp/off.out" || fail "off with no run dirs reports that nothing ran" "$(cat "$test_tmp/off.out")"
 grep -q 'notify Night shift report | Nothing ran' "$CALLS" || fail "off sends the dawn notification"
+grep -q '^shell -q shell summon omarchy.dawn-report$' "$CALLS" || fail "off summons the dawn report panel" "$(cat "$CALLS")"
 pass "off restores everything and an empty night is reported honestly"
 
 # off when not on is a no-op
@@ -156,6 +158,19 @@ pass "report parses a bearcub run-dir fixture"
 empty=$("$night" report --since 4000000000)
 grep -q 'Nothing ran: no bearcub runs since the night started' <<<"$empty" || fail "report says nothing ran when the window is empty" "$empty"
 pass "an empty window is reported as nothing ran"
+
+# report --json: the same fixture as one object for the dawn panel
+json=$("$night" report --json --since 1700000000)
+jq -e . <<<"$json" >/dev/null || fail "report --json is valid JSON" "$json"
+jq -e '.ran == 3 and (.finished | length) == 1 and (.failed | length) == 1 and (.running | length) == 1' <<<"$json" >/dev/null || fail "report --json counts finished, failed and running" "$json"
+jq -e '.finished[0] | .run == "alpha-20261211-010000" and .spec == "alpha" and .branch == "conductor/alpha" and .by == "claude" and .panel == 1 and (.review | test("ship it"))' <<<"$json" >/dev/null || fail "report --json carries the finished run's fields" "$json"
+jq -e '.failed[0].reason == "primary: every primary entry failed" and .running[0].spec == "gamma"' <<<"$json" >/dev/null || fail "report --json carries failed and running fields" "$json"
+jq -e '(.waits | index("queued spec not started: specs/delta/spec.md")) != null and (.waits | index("review and merge branch conductor/alpha (run alpha-20261211-010000)")) != null' <<<"$json" >/dev/null || fail "report --json lists what waits for the owner" "$json"
+if grep -q 'old-2020' <<<"$json"; then fail "report --json ignores runs from before the night"; fi
+empty_json=$("$night" report --json --since 4000000000)
+jq -e '.ran == 0 and .finished == [] and .failed == [] and .running == [] and (.waits | length) == 1' <<<"$empty_json" >/dev/null || fail "an empty window is an empty JSON report" "$empty_json"
+[[ $("$night" report --json --since 4000000000 | wc -l) -gt 0 ]] || fail "report --json prints something"
+pass "report --json mirrors the text report"
 
 # the unlock watcher: waits for the lock, then the first unlock, then ends the night
 rm -rf "$OMARCHY_NIGHT_SHIFT_STATE_DIR"

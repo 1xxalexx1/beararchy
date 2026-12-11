@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "omarchy.dawn-report",
+  "name": "Dawn report",
+  "version": "1.0.0",
+  "author": "Beararchy",
+  "license": "MIT",
+  "description": "What the night shift did while you slept: bearcub runs finished, failed, still running, and what waits for you.",
+  "kinds": [
+    "overlay"
+  ],
+  "entryPoints": {
+    "overlay": "DawnReport.qml"
+  }
+}

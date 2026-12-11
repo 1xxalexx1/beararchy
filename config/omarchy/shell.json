@@ -54,6 +54,9 @@
           "id": "omarchy.agents"
         },
         {
+          "id": "omarchy.tower-hud"
+        },
+        {
           "id": "omarchy.bluetooth"
         },
         {
