@@ -31,6 +31,7 @@ o.bind("SUPER + SHIFT + ALT + comma", "Open notification history", { ipc = "noti
 o.bind("SUPER + CTRL + ALT + comma", "Toggle silencing notifications", { ipc = "notifications.toggleDnd" })
 
 o.bind_toggle("SUPER + CTRL + I", "Toggle locking on idle", "idle")
+o.bind("SUPER + CTRL + J", "Toggle night shift", "omarchy-night-shift toggle")
 o.bind("SUPER + CTRL + Delete", "Toggle laptop display", "omarchy-hyprland-monitor-internal toggle")
 o.bind("SUPER + CTRL + ALT + Delete", "Toggle laptop display mirroring", "omarchy-hyprland-monitor-internal-mirror toggle")
 o.bind("switch:on:Lid Switch", nil, "omarchy-system-lid-close", { locked = true })

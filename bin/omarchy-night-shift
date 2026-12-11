@@ -1,0 +1,315 @@
+#!/bin/bash
+
+# omarchy:summary=Night shift: night theme, saver power, calm lock, bearcub runs, then a dawn report
+# omarchy:args=<on|off|toggle|status|report|queue> [args...]
+# omarchy:examples=omarchy-night-shift on | omarchy-night-shift report | omarchy-night-shift queue specs/foo/spec.md
+
+# State lives in ~/.local/state/omarchy/night-shift/. Everything the night run is
+# about to change is written to state.env BEFORE it is changed, so `off` can
+# restore it even after a crash half way through `on`.
+#
+# Test and headless overrides:
+#   OMARCHY_NIGHT_SHIFT_STATE_DIR        state directory
+#   OMARCHY_NIGHT_SHIFT_PROJECT          project holding .bearcub/runs (default: recorded, else $OMARCHY_PATH)
+#   OMARCHY_NIGHT_SHIFT_NO_BACKGROUND=1  run the worker inline, never start the unlock watcher
+#   OMARCHY_NIGHT_SHIFT_POLL             seconds between unlock polls (default 5)
+
+STATE_DIR="${OMARCHY_NIGHT_SHIFT_STATE_DIR:-$HOME/.local/state/omarchy/night-shift}"
+STATE_FILE="$STATE_DIR/state.env"
+QUEUE_FILE="$STATE_DIR/queue"
+NIGHT_THEME="beararchy-night"
+THEME_NAME_FILE="$HOME/.local/state/omarchy/current/theme.name"
+STAY_AWAKE_FILE="$HOME/.local/state/omarchy/indicators/stay-awake"
+
+usage() {
+  echo "Usage: omarchy-night-shift <on|off|toggle|status|report|queue> [args]" >&2
+  echo "  on [--project DIR]     start the night run" >&2
+  echo "  off                    restore everything and show the dawn report" >&2
+  echo "  status                 print on or off, then details" >&2
+  echo "  report [--all|--since EPOCH] [--project DIR]   terminal report of bearcub runs" >&2
+  echo "  queue [SPEC...]        add specs to the queue, or list it" >&2
+  exit 1
+}
+
+declare -A S=()
+
+load_state() {
+  S=()
+  [[ -r $STATE_FILE ]] || return 0
+  local key value
+  while IFS='=' read -r key value; do
+    [[ $key =~ ^[a-z_]+$ ]] && S[$key]=$value
+  done <"$STATE_FILE"
+  return 0
+}
+
+save_state() {
+  local tmp key
+  mkdir -p "$STATE_DIR"
+  tmp=$(mktemp "$STATE_DIR/.state.XXXXXX") || return 1
+  for key in "${!S[@]}"; do
+    printf '%s=%s\n' "$key" "${S[$key]//$'\n'/ }"
+  done | sort >"$tmp"
+  mv -f "$tmp" "$STATE_FILE"
+}
+
+project_dir() {
+  printf '%s\n' "${OMARCHY_NIGHT_SHIFT_PROJECT:-${S[project]:-${OMARCHY_PATH:-$PWD}}}"
+}
+
+queue_count() {
+  [[ -s $QUEUE_FILE ]] || { echo 0; return; }
+  grep -c -v -E '^\s*(#|$)' "$QUEUE_FILE" || true
+}
+
+warn() { echo "night-shift: $*" >&2; }
+
+# Runs queued specs one by one through the unmodified bearcub CLI. It pops a spec
+# before running it, so a crash never loops on the same spec. Releases the
+# stay-awake hold when the queue is empty.
+cmd_worker() {
+  local project spec
+  load_state
+  project=$(project_dir)
+  mkdir -p "$STATE_DIR"
+  while :; do
+    spec=$(grep -v -E '^\s*(#|$)' "$QUEUE_FILE" 2>/dev/null | head -n1)
+    [[ -n $spec ]] || break
+    awk -v s="$spec" '!d && $0==s {d=1; next} {print}' "$QUEUE_FILE" >"$QUEUE_FILE.tmp" && mv -f "$QUEUE_FILE.tmp" "$QUEUE_FILE"
+    echo "== $(date -Is) bearcub conductor run $spec" >>"$STATE_DIR/worker.log"
+    (cd "$project" && bearcub conductor run "$spec") >>"$STATE_DIR/worker.log" 2>&1 ||
+      echo "== run failed: $spec" >>"$STATE_DIR/worker.log"
+  done
+  if [[ ${S[stay_changed]:-0} == 1 ]]; then
+    omarchy-toggle-idle allow-idle >/dev/null 2>&1 || true
+  fi
+}
+
+# Waits for the lock to appear, then for the first unlock, then ends the night.
+cmd_watch() {
+  local poll=${OMARCHY_NIGHT_SHIFT_POLL:-5} waited=0 rc
+  while :; do
+    omarchy-hyprland-session-locked
+    rc=$?
+    (( rc == 0 )) && break
+    sleep "$poll"
+    waited=$((waited + poll))
+    (( waited >= 120 )) && return 0
+  done
+  while :; do
+    omarchy-hyprland-session-locked
+    rc=$?
+    (( rc != 0 )) && break
+    sleep "$poll"
+  done
+  exec omarchy-night-shift off
+}
+
+cmd_on() {
+  local project=""
+  while (( $# )); do
+    case $1 in
+      --project) project=${2:?--project needs a directory}; shift 2 ;;
+      *) usage ;;
+    esac
+  done
+
+  load_state
+  if [[ ${S[active]:-0} == 1 ]]; then
+    echo "Night shift is already on"
+    return 0
+  fi
+
+  mkdir -p "$STATE_DIR"
+  S=()
+  S[active]=1
+  S[started_epoch]=$(date +%s)
+  S[project]=${project:-${OMARCHY_NIGHT_SHIFT_PROJECT:-${OMARCHY_PATH:-$PWD}}}
+  S[orig_theme]=$(cat "$THEME_NAME_FILE" 2>/dev/null || true)
+  S[orig_profile]=$(powerprofilesctl get 2>/dev/null || true)
+  if [[ -f $STAY_AWAKE_FILE ]]; then S[orig_stay_awake]=1; else S[orig_stay_awake]=0; fi
+  S[stay_changed]=0
+  save_state || { warn "cannot write $STATE_FILE, changing nothing"; return 1; }
+
+  omarchy-theme-set "$NIGHT_THEME" >/dev/null 2>&1 || warn "could not set theme $NIGHT_THEME"
+  if [[ -n ${S[orig_profile]} ]]; then
+    powerprofilesctl set power-saver >/dev/null 2>&1 || warn "could not set power-saver"
+  fi
+
+  local queued
+  queued=$(queue_count)
+  if (( queued > 0 )); then
+    if [[ ${S[orig_stay_awake]} == 0 ]]; then
+      S[stay_changed]=1
+      save_state
+      omarchy-toggle-idle stay-awake >/dev/null 2>&1 || warn "could not hold idle off"
+    fi
+    if [[ ${OMARCHY_NIGHT_SHIFT_NO_BACKGROUND:-0} == 1 ]]; then
+      cmd_worker
+    else
+      setsid -f omarchy-night-shift worker >/dev/null 2>&1 </dev/null
+    fi
+  fi
+
+  if [[ ${OMARCHY_NIGHT_SHIFT_NO_BACKGROUND:-0} != 1 ]]; then
+    setsid -f omarchy-night-shift watch >/dev/null 2>&1 </dev/null
+  fi
+
+  echo "Night shift on ($queued queued)"
+  omarchy-system-lock >/dev/null 2>&1 || warn "could not lock the screen"
+}
+
+cmd_off() {
+  load_state
+  if [[ ${S[active]:-0} != 1 ]]; then
+    echo "Night shift is not on"
+    return 0
+  fi
+
+  local failed=0
+  if [[ -n ${S[orig_theme]:-} ]]; then
+    omarchy-theme-set "${S[orig_theme]}" >/dev/null 2>&1 || { warn "could not restore theme ${S[orig_theme]}"; failed=1; }
+  fi
+  if [[ -n ${S[orig_profile]:-} ]]; then
+    powerprofilesctl set "${S[orig_profile]}" >/dev/null 2>&1 || { warn "could not restore power profile ${S[orig_profile]}"; failed=1; }
+  fi
+  if [[ ${S[stay_changed]:-0} == 1 ]]; then
+    omarchy-toggle-idle allow-idle >/dev/null 2>&1 || { warn "could not release the idle hold"; failed=1; }
+  fi
+
+  # Keep the state (baseline for the report) but mark it finished. If anything
+  # failed to restore, stay active so a second `off` retries.
+  if (( failed == 0 )); then
+    S[active]=0
+    S[ended_epoch]=$(date +%s)
+    save_state
+  fi
+
+  echo "Night shift off"
+  cmd_report --notify
+}
+
+cmd_status() {
+  load_state
+  if [[ ${S[active]:-0} == 1 ]]; then echo on; else echo off; fi
+  [[ -n ${S[started_epoch]:-} ]] && echo "started: $(date -d "@${S[started_epoch]}" -Is 2>/dev/null)"
+  [[ ${S[active]:-0} == 1 ]] && echo "restores: theme=${S[orig_theme]:-?} profile=${S[orig_profile]:-?} stay-awake=${S[orig_stay_awake]:-?}"
+  echo "queued: $(queue_count)"
+  return 0
+}
+
+cmd_queue() {
+  mkdir -p "$STATE_DIR"
+  if (( $# == 0 )); then
+    [[ -f $QUEUE_FILE ]] && grep -v -E '^\s*(#|$)' "$QUEUE_FILE"
+    return 0
+  fi
+  printf '%s\n' "$@" >>"$QUEUE_FILE"
+  echo "queued: $(queue_count)"
+}
+
+review_line() {
+  local file="$1/review.md" verdict
+  if [[ ! -f $file ]]; then
+    echo "no review.md written"
+    return
+  fi
+  verdict=$(grep -i -m1 -E '^[[:space:]#*>-]*(verdict|overall|recommendation)\b' "$file" | sed -E 's/^[[:space:]#*>-]+//')
+  if [[ -n $verdict ]]; then
+    echo "review: $verdict"
+  else
+    echo "review.md written, no verdict line"
+  fi
+}
+
+cmd_report() {
+  local notify=0 since="" project=""
+  while (( $# )); do
+    case $1 in
+      --notify) notify=1; shift ;;
+      --all) since=0; shift ;;
+      --since) since=${2:?--since needs an epoch}; shift 2 ;;
+      --project) project=${2:?--project needs a directory}; shift 2 ;;
+      *) usage ;;
+    esac
+  done
+
+  load_state
+  [[ -n $project ]] && S[project]=$project
+  local proj runs_dir
+  proj=$(project_dir)
+  runs_dir="$proj/.bearcub/runs"
+  [[ -z $since ]] && since=${S[started_epoch]:-0}
+
+  local -a finished=() failed=() running=() waits=()
+  local d name row state spec branch started frole freason prim started_epoch panel
+  if [[ -d $runs_dir ]]; then
+    for d in "$runs_dir"/*/; do
+      d=${d%/}
+      [[ -f $d/state.json ]] || continue
+      row=$(jq -r '[.state // "", .spec // "", .branch // "", .started_at // "", .failed_role // "", (.primary.harness // ""), .failed_reason // ""] | join("|")' "$d/state.json" 2>/dev/null) || { warn "unreadable $d/state.json"; continue; }
+      IFS='|' read -r state spec branch started frole prim freason <<<"$row"
+      started_epoch=$(date -d "$started" +%s 2>/dev/null || echo 0)
+      (( started_epoch >= since )) || continue
+      name=$(basename "$d")
+      panel=$(find "$d/opinions" -maxdepth 1 -name '*.md' 2>/dev/null | wc -l)
+      case $state in
+        done)
+          finished+=("$name ($spec) by ${prim:-?}: $(review_line "$d"); $panel panel opinion(s)")
+          waits+=("review and merge branch ${branch:-?} (run $name)")
+          ;;
+        failed)
+          failed+=("$name ($spec): ${frole:+$frole: }${freason:-no reason recorded}")
+          waits+=("look at failed run $name")
+          ;;
+        running)
+          running+=("$name ($spec) is still running")
+          ;;
+        *)
+          failed+=("$name ($spec): unknown state '$state'")
+          ;;
+      esac
+    done
+  fi
+
+  if (( $(queue_count) > 0 )); then
+    local q
+    while IFS= read -r q; do
+      waits+=("queued spec not started: $q")
+    done < <(grep -v -E '^\s*(#|$)' "$QUEUE_FILE")
+  fi
+
+  local ran=$(( ${#finished[@]} + ${#failed[@]} + ${#running[@]} )) item
+  echo "Night shift report"
+  if (( ran == 0 )); then
+    if [[ -d $runs_dir ]]; then
+      echo "Nothing ran: no bearcub runs since the night started ($runs_dir)."
+    else
+      echo "Nothing ran: no bearcub run directory at $runs_dir."
+    fi
+  fi
+  if (( ${#finished[@]} )); then echo; echo "Finished:"; for item in "${finished[@]}"; do echo "  - $item"; done; fi
+  if (( ${#failed[@]} )); then echo; echo "Failed:"; for item in "${failed[@]}"; do echo "  - $item"; done; fi
+  if (( ${#running[@]} )); then echo; echo "Still running:"; for item in "${running[@]}"; do echo "  - $item"; done; fi
+  if (( ${#waits[@]} )); then echo; echo "Waits for you:"; for item in "${waits[@]}"; do echo "  - $item"; done; fi
+
+  if (( notify )); then
+    local summary
+    summary=$(omarchy-i18n nightShift.report.summary "${#finished[@]}" "${#failed[@]}" "${#running[@]}" "${#waits[@]}")
+    (( ran == 0 )) && summary=$(omarchy-i18n nightShift.report.nothing)
+    omarchy-notification-send "$(omarchy-i18n nightShift.report.title)" "$summary" --exec omarchy-launch-floating-terminal-with-presentation omarchy-night-shift report >/dev/null 2>&1 || true
+  fi
+  return 0
+}
+
+case "${1:-}" in
+  on) shift; cmd_on "$@" ;;
+  toggle) load_state; if [[ ${S[active]:-0} == 1 ]]; then cmd_off; else cmd_on; fi ;;
+  off) cmd_off ;;
+  status) cmd_status ;;
+  report) shift; cmd_report "$@" ;;
+  queue) shift; cmd_queue "$@" ;;
+  worker) cmd_worker ;;
+  watch) cmd_watch ;;
+  *) usage ;;
+esac
