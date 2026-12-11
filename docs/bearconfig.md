@@ -80,7 +80,7 @@ seven is an error too.
 
 | Section | Key | Type | Applied through |
 |---|---|---|---|
-| `packages` | `native`, `aur`, `remove` | lists of package names | `omarchy-pkg-add`, `omarchy-pkg-aur-add`, `omarchy-pkg-drop` |
+| `packages` | `native`, `aur`, `remove` | lists of package names | `pacman` backend: `omarchy-pkg-add`, `omarchy-pkg-aur-add`, `omarchy-pkg-drop`; `apt` backend: `apt-get install -y --no-install-recommends` / `apt-get remove -y` via `profiles/package-map.toml` |
 | `defaults` | `browser`, `editor`, `terminal` | string, one of the helper's choices | `omarchy-default-browser`, `omarchy-default-editor`, `omarchy-default-terminal` |
 | `defaults` | `shell` | string; only `fish` is supported | `omarchy-setup-beararchy-fish` (same sudo -n chsh logic) |
 | `theme` | `name` | string, a theme folder (or its display form) | `omarchy-theme-set` |
@@ -191,16 +191,44 @@ no Hyprland session, `theme` and the browser/editor/terminal `defaults` are
 reported `unsupported here` and skipped instead of running helpers that
 would fail there, so the plan and the exit code stay clean.
 
-### Debian port (not implemented)
+### Debian / Ubuntu (`apt` backend)
 
-bearconfig drives Omarchy's Arch helpers; it installs nothing on Debian or
-Ubuntu. A port would need a pacman-vs-apt backend behind the `[packages]`
-section. The helpers to swap are the ones that call `pacman` directly:
-`omarchy-pkg-present` (installed check), `omarchy-pkg-add` (native
-installs), `omarchy-pkg-aur-add` (AUR installs, no apt equivalent), and
-`omarchy-pkg-drop` (removals). Services (`systemctl`), git, dotfiles and
-hooks are already distro-neutral. Listed as a pointer for future work;
-nothing is implemented here.
+`[packages]` runs behind a package-backend abstraction with two backends:
+`pacman` (Arch / Omarchy, unchanged) and `apt` (Debian / Ubuntu). The backend
+is chosen automatically from `/etc/os-release` (`ID` and `ID_LIKE`), or forced
+with `--backend pacman` / `--backend apt`:
+
+    bearconfig check profile:server
+    bearconfig apply profile:server --dry-run
+    bearconfig apply profile:server --backend apt --dry-run
+    bearconfig apply profile:server --yes
+
+How the `apt` backend works:
+
+- **Installed state**: `dpkg-query -W -f='${Status}\n' <pkg>` (a package counts
+  as installed only when its status is `install ok installed`; removed packages
+  with leftover config files do not count as installed).
+- **Apply**: `apt-get install -y --no-install-recommends <pkg>` (and
+  `apt-get remove -y <pkg>` for entries explicitly listed under
+  `[packages].remove`) with `DEBIAN_FRONTEND=noninteractive`. Commands run with
+  `sudo` for non-root users and directly when running as root (`uid 0`).
+- **Package mapping**: canonical (Arch) package names in profiles map to apt
+  names through `profiles/package-map.toml` under `[apt]`:
+  - `fd = "fd-find"` installs/checks `fd-find` when a profile asks for `fd`.
+  - `mise-bin = { skip = "..." }` skips the package on `apt` and prints the
+    reason in the plan.
+  - Any name missing from `profiles/package-map.toml` is reported as
+    `unsupported here` rather than guessed. `[packages].aur` entries are never
+    installed on `apt` (they are skipped with their map reason, or reported as
+    unsupported).
+- **Capture**: `bearconfig capture --backend apt` reads `apt-mark showmanual`
+  and reverse-maps known apt names back to their canonical Arch names.
+- **Other sections**: `services` (`systemctl`), `defaults.shell`, `git`,
+  `dotfiles`, and `hooks` stay as they are; desktop sections (`theme` and
+  browser/editor/terminal `defaults`) report `unsupported here` when no
+  Hyprland session is running. Missing helpers (`systemctl`,
+  `omarchy-setup-beararchy-fish`) are reported `unsupported here` rather than
+  failing the run, so `profile:server` checks and applies cleanly on Debian 13.
 
 ## Safety rules
 

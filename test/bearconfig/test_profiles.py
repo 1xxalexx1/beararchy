@@ -177,7 +177,7 @@ class ShippedProfilesTest(unittest.TestCase):
         return rc, out.getvalue(), err.getvalue()
 
     def shipped(self):
-        return sorted((ROOT / "profiles").glob("*.toml"))
+        return sorted(path for path in (ROOT / "profiles").glob("*.toml") if path.name not in self.bc.NON_PROFILE_FILES)
 
     def test_shipped_profiles_exist(self):
         self.assertEqual([path.stem for path in self.shipped()], ["base", "dev", "example", "local-ai", "minimal", "server"])
