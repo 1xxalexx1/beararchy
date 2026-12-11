@@ -1,0 +1,93 @@
+#!/bin/bash
+
+# omarchy:summary=Undo omarchy-setup-remote-agent, exactly as recorded in its state file
+# omarchy:args=[--yes]
+# omarchy:requires-sudo=true
+
+set -uo pipefail
+
+STATE_FILE=${OMARCHY_REMOTE_AGENT_STATE:-/var/lib/omarchy/remote-agent.state}
+YES=false
+
+for arg in "$@"; do
+  case "$arg" in
+  --yes) YES=true ;;
+  -h | --help)
+    echo "Usage: omarchy-remote-agent-remove [--yes]"
+    echo "Removes the agent user, its sudo rule, SSH settings and firewall rule that"
+    echo "omarchy-setup-remote-agent recorded. Anything not recorded is left alone."
+    exit 0
+    ;;
+  *)
+    echo "omarchy-remote-agent-remove: unknown option '$arg'." >&2
+    exit 2
+    ;;
+  esac
+done
+
+if [[ ! -e $STATE_FILE ]]; then
+  echo "Nothing to remove: no state file at $STATE_FILE."
+  exit 0
+fi
+
+declare -A rec=()
+while IFS='=' read -r key value; do
+  [[ -n $key ]] && rec["$key"]=$value
+done <"$STATE_FILE"
+
+if [[ $YES == false && -t 0 && -t 1 ]] && command -v gum >/dev/null 2>&1; then
+  gum confirm --default=No "Remove the remote agent user and everything set up for it?" || exit 1
+fi
+
+failed=0
+try() {
+  "$@" || { echo "FAILED: $*" >&2; failed=1; }
+}
+
+# Reverse order of setup.
+if [[ -n ${rec[ufw_rule]:-} && ${rec[ufw_rule]} != none ]]; then
+  echo "Removing the firewall rule..."
+  try sudo ufw --force delete allow in on tailscale0 to any port 22 proto tcp
+fi
+
+if [[ ${rec[tailscale_ssh]:-} == set ]]; then
+  case "${rec[tailscale_ssh_before]:-unknown}" in
+  off)
+    echo "Turning Tailscale SSH back off..."
+    try sudo tailscale set --ssh=false
+    ;;
+  *)
+    echo "Leaving Tailscale SSH as it is: it may have been on before this script ran."
+    echo "Turn it off yourself if you want: sudo tailscale set --ssh=false"
+    ;;
+  esac
+fi
+
+if [[ -n ${rec[sshd_conf]:-} ]]; then
+  echo "Removing the sshd settings..."
+  try sudo rm -f "${rec[sshd_conf]}"
+  if [[ ${rec[sshd_before]:-} == enabled ]]; then
+    try sudo systemctl reload-or-restart sshd.service
+  else
+    try sudo systemctl disable --now sshd.service
+  fi
+fi
+
+if [[ -n ${rec[sudoers]:-} ]]; then
+  echo "Removing the sudo rule..."
+  try sudo rm -f "${rec[sudoers]}"
+fi
+
+if [[ -n ${rec[user]:-} ]]; then
+  echo "Removing user '${rec[user]}' and its home directory..."
+  sudo loginctl terminate-user "${rec[user]}" >/dev/null 2>&1 || true
+  try sudo userdel --remove "${rec[user]}"
+fi
+
+if (( failed )); then
+  echo "Some steps failed; the state file is kept ($STATE_FILE) so you can run this again." >&2
+  exit 1
+fi
+
+sudo rm -f "$STATE_FILE"
+echo "Remote agent access removed."
