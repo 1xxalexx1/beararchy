@@ -230,6 +230,8 @@
   "setup.security.fingerprint": {"icon":"󰈷","label":"Fingerprint","when":"omarchy-hw-fingerprint","action":"omarchy-setup-security-fingerprint"},
   "setup.security.fido2": {"icon":"","label":"Fido2","action":"omarchy-launch-floating-terminal-with-presentation omarchy-setup-security-fido2"},
   "setup.security.sshd": {"icon":"󰣀","label":"SSHD","action":"omarchy-launch-floating-terminal-with-presentation omarchy-setup-security-sshd"},
+  "setup.security.remote-on": {"icon":"󰣀","label":"Remote On","when":"! systemctl is-enabled --quiet sshd || ! systemctl is-active --quiet sshd","action":"omarchy-launch-floating-terminal-with-presentation omarchy-remote on"},
+  "setup.security.remote-off": {"icon":"󰣀","label":"Remote Off","when":"systemctl is-enabled --quiet sshd && systemctl is-active --quiet sshd","action":"omarchy-launch-floating-terminal-with-presentation omarchy-remote off"},
   "setup.security.ssh-agent": {"icon":"󰣀","label":"SSH Agent","when":"! systemctl --user -q is-enabled gcr-ssh-agent.socket","action":"omarchy-launch-floating-terminal-with-presentation omarchy-setup-security-ssh-agent"},
   "setup.security.sudoless-docker": {"icon":"󰡨","label":"Sudoless Docker","when":"omarchy-sudo-docker --configured","action":"omarchy-launch-floating-terminal-with-presentation omarchy-setup-security-sudoless-docker"},
   "setup.security.passwordless-sudo": {"icon":"󰟵","label":"Passwordless Sudo","action":"omarchy-launch-floating-terminal-with-presentation omarchy-sudo-passwordless"},
