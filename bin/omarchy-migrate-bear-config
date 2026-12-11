@@ -1,0 +1,36 @@
+#!/bin/bash
+
+# omarchy:summary=Move the old bear conductor's config dir to bearcub's new one
+# omarchy:hidden=true
+
+set -euo pipefail
+
+# bearcub reads its config from $XDG_CONFIG_HOME/bearcub, default ~/.config/bearcub.
+# The conductor was renamed bear -> bearcub, so a config left behind by the old
+# name moves to the new one instead of being read by nothing.
+base="${XDG_CONFIG_HOME:-$HOME/.config}"
+[[ $base == /* ]] || base="$HOME/.config"
+
+old="$base/bear"
+new="$base/bearcub"
+
+path_exists() {
+  [[ -e $1 || -L $1 ]]
+}
+
+if path_exists "$old" && path_exists "$new"; then
+  # Both exist: the live bearcub config wins, the old one is kept as a backup.
+  stamp=$(date +%Y%m%d-%H%M%S)
+  backup="$base/bear.backup.$stamp"
+  n=1
+  while path_exists "$backup"; do
+    backup="$base/bear.backup.$stamp-$((n++))"
+  done
+  mv -- "$old" "$backup"
+  echo "Both $old and $new exist, so nothing was merged or overwritten."
+  echo "The old one is now $backup."
+  echo "Copy anything you still want into $new by hand."
+elif path_exists "$old"; then
+  mv -- "$old" "$new"
+  echo "Moved $old to $new (the bear conductor was renamed bearcub)."
+fi
