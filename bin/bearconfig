@@ -34,7 +34,7 @@ from pathlib import Path
 
 VERSION_SUPPORTED = 1
 
-SECTIONS = ["packages", "defaults", "theme", "system", "services", "tools", "models", "git", "dotfiles", "hooks"]
+SECTIONS = ["packages", "defaults", "theme", "system", "services", "tools", "models", "remote", "git", "dotfiles", "hooks"]
 
 SECTION_KEYS = {
     "packages": {"native": "strlist", "aur": "strlist", "remove": "strlist"},
@@ -44,11 +44,18 @@ SECTION_KEYS = {
     "services": {"enable": "strlist", "disable": "strlist", "user_enable": "strlist"},
     "tools": {"install": "strlist"},
     "models": {"use": "strlist"},
+    "remote": {"mode": "str", "sudo": "str"},
     "git": {"name": "str", "email": "str"},
     "hooks": {"post": "strlist"},
 }
 
 DOTFILE_MODES = ("copy", "link")
+
+# [remote] drives omarchy-setup-remote-agent / omarchy-remote-agent-remove.
+# Only these choices exist; no key of any kind can be written in the file.
+REMOTE_MODES = ("off", "tailscale", "sshd")
+REMOTE_SUDO = ("no", "limited")
+REMOTE_STATE_FILE = "/var/lib/omarchy/remote-agent.state"
 
 # The tools [tools].install knows how to install, mirroring the helpers
 # bin/omarchy-setup-beararchy uses. Anything else has no installer to call.
@@ -124,6 +131,13 @@ def validate_section(section, data, where):
         unknown = [tool for tool in data.get("install", []) if tool not in TOOL_NAMES]
         if unknown:
             raise ConfigError(f"{where}: [tools] unknown tool: {', '.join(repr(u) for u in unknown)} (known: {', '.join(TOOL_NAMES)})")
+    if section == "remote":
+        if data.get("mode") is not None and data["mode"] not in REMOTE_MODES:
+            raise ConfigError(f"{where}: [remote] mode must be one of: {', '.join(REMOTE_MODES)}")
+        if data.get("sudo") is not None and data["sudo"] not in REMOTE_SUDO:
+            raise ConfigError(f"{where}: [remote] sudo must be one of: {', '.join(REMOTE_SUDO)}")
+        if data.get("mode") == "sshd":
+            raise ConfigError(f"{where}: [remote] mode = \"sshd\" needs a public key typed at a prompt, so it cannot be applied from a file; use \"tailscale\" or run omarchy-setup-remote-agent --ssh=sshd by hand")
     if section == "models":
         for entry in data.get("use", []):
             if entry.startswith("best:") and entry not in BEST_ENTRIES:
@@ -395,6 +409,20 @@ class State:
 
     def cmd_present(self, name):
         return shutil.which(name) is not None
+
+    def remote_agent_record(self):
+        """The recorded remote-agent setup as a dict, or None when it is not set up."""
+        path = Path(os.environ.get("OMARCHY_REMOTE_AGENT_STATE", REMOTE_STATE_FILE))
+        try:
+            text = path.read_text()
+        except OSError:
+            return None
+        record = {}
+        for line in text.splitlines():
+            key, sep, value = line.partition("=")
+            if sep:
+                record[key] = value
+        return record
 
     def _read(self, argv):
         """Run a read-only query; None when the command is missing or fails."""
@@ -779,6 +807,30 @@ def plan_tools(section, state, ctx):
     return actions, notes
 
 
+def plan_remote(section, state, ctx):
+    actions, notes = [], []
+    mode = section.get("mode")
+    if not mode:
+        return actions, notes
+    record = state.remote_agent_record()
+    if mode == "off":
+        if record is not None:
+            if not state.helper_available("omarchy-remote-agent-remove"):
+                _unsupported(notes, ["omarchy-remote-agent-remove"])
+            else:
+                actions.append(Action("remote", "remove remote agent access", argv=["omarchy-remote-agent-remove", "--yes"], needs_sudo=True))
+        return actions, notes
+    if record is not None:
+        return actions, notes
+    if not state.helper_available("omarchy-setup-remote-agent"):
+        _unsupported(notes, ["omarchy-setup-remote-agent"])
+        return actions, notes
+    sudo = "--sudo" if section.get("sudo") == "limited" else "--no-sudo"
+    # No key argument exists: Tailscale must already be up or the script refuses.
+    actions.append(Action("remote", f"set up remote agent access ({mode}, sudo: {section.get('sudo', 'no')})", argv=["omarchy-setup-remote-agent", f"--ssh={mode}", sudo, "--yes"], needs_sudo=True))
+    return actions, notes
+
+
 def _model_download_text(recipe):
     """" (download ~10.0 GiB)" when the catalog sizes the download, else ""."""
     size = recipe.get("download_bytes")
@@ -963,6 +1015,7 @@ PLAN_HANDLERS = {
     "services": plan_services,
     "tools": plan_tools,
     "models": plan_models,
+    "remote": plan_remote,
     "git": plan_git,
     "dotfiles": plan_dotfiles,
     "hooks": plan_hooks,
@@ -1102,7 +1155,7 @@ def command_apply(args):
 # Token and key shapes capture refuses, mirroring the sanitizer patterns of
 # the sibling bear project. Matching is case-insensitive on purpose: a
 # denylist should rather skip a harmless file than copy a secret.
-SECRET_PATTERNS = ("sk-", "ghp_", "github_pat_", "xox", "akia", "aiza", "password=", "token=")
+SECRET_PATTERNS = ("sk-", "ghp_", "github_pat_", "xox", "akia", "aiza", "password=", "token=", "tskey-", "authkey", "auth-key")
 PRIVATE_KEY_RE = re.compile(rb"-----BEGIN[ A-Z0-9]*PRIVATE KEY", re.IGNORECASE)
 
 # Directories capture never reads, per path or content.
@@ -1321,6 +1374,18 @@ def capture_models(state):
     return _clean_section({"use": recipes}), notes
 
 
+def capture_remote(state):
+    """Whether remote agent access is set up; never any key or address."""
+    record = state.remote_agent_record()
+    if record is None:
+        return None, []
+    if record.get("tailscale_ssh") == "set":
+        return {"mode": "tailscale", "sudo": "limited" if record.get("sudoers") else "no"}, []
+    if record.get("sshd_conf"):
+        return None, ["remote: sshd mode is set up but cannot be applied from a file (the public key is typed at a prompt), not captured"]
+    return None, ["remote: state file present but records no SSH mode, not captured"]
+
+
 CAPTURE_HANDLERS = {
     "packages": capture_packages,
     "defaults": capture_defaults,
@@ -1329,6 +1394,7 @@ CAPTURE_HANDLERS = {
     "services": capture_services,
     "tools": capture_tools,
     "models": capture_models,
+    "remote": capture_remote,
     "git": capture_git,
 }
 
@@ -1410,6 +1476,8 @@ def describe_config(config, path):
         lines.append(f"  tools: {', '.join(config['tools'].get('install', []))}")
     if "models" in config:
         lines.append(f"  models: {', '.join(config['models'].get('use', []))}")
+    if "remote" in config:
+        lines.append(f"  remote: {', '.join(f'{key}={value}' for key, value in config['remote'].items())}")
     if "git" in config:
         lines.append(f"  git: {', '.join(f'{key}={value}' for key, value in config['git'].items())}")
     if "dotfiles" in config:

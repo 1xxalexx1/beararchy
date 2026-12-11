@@ -1,0 +1,207 @@
+#!/bin/bash
+
+# omarchy:summary=Let an AI agent on another machine reach this one over Tailscale, as an unprivileged user
+# omarchy:args=[--ssh=tailscale|sshd] [--sudo|--no-sudo] [--key=<public-key>] [--yes]
+# omarchy:examples=omarchy-setup-remote-agent | omarchy-setup-remote-agent --ssh=tailscale --no-sudo --yes
+# omarchy:requires-sudo=true
+
+set -euo pipefail
+
+AGENT_USER=agent
+STATE_FILE=${OMARCHY_REMOTE_AGENT_STATE:-/var/lib/omarchy/remote-agent.state}
+SUDOERS_FILE=${OMARCHY_REMOTE_AGENT_SUDOERS:-/etc/sudoers.d/omarchy-remote-agent}
+SSHD_CONF=${OMARCHY_REMOTE_AGENT_SSHD_CONF:-/etc/ssh/sshd_config.d/60-omarchy-remote-agent.conf}
+UFW_COMMENT="omarchy-remote-agent"
+
+SSH_MODE=""
+SUDO_CHOICE=""
+KEY=""
+YES=false
+
+die() {
+  echo "omarchy-setup-remote-agent: $*" >&2
+  exit 1
+}
+
+while (( $# > 0 )); do
+  case "$1" in
+  --ssh=tailscale | --ssh=sshd) SSH_MODE="${1#--ssh=}" ;;
+  --sudo) SUDO_CHOICE=yes ;;
+  --no-sudo) SUDO_CHOICE=no ;;
+  --key=*) KEY="${1#--key=}" ;;
+  --yes) YES=true ;;
+  --authkey* | --auth-key* | --key | --ssh)
+    echo "omarchy-setup-remote-agent: no auth key is accepted here; bring Tailscale up first with: sudo tailscale up" >&2
+    exit 2
+    ;;
+  -h | --help)
+    cat <<'HELP'
+Usage: omarchy-setup-remote-agent [--ssh=tailscale|sshd] [--sudo|--no-sudo] [--key=<public-key>] [--yes]
+
+Tailscale must already be up. Creates the unprivileged user "agent", enables
+Tailscale SSH (default) or an sshd that listens on the tailnet address only,
+and lets ufw accept SSH on the tailscale0 interface only. Everything done is
+recorded so omarchy-remote-agent-remove can undo exactly that.
+
+--sudo grants limited passwordless sudo; the default is no sudo.
+--key is a PUBLIC key, used with --ssh=sshd. Tailscale auth keys are never read.
+HELP
+    exit 0
+    ;;
+  *)
+    echo "omarchy-setup-remote-agent: unknown option '$1'. Try --help." >&2
+    exit 2
+    ;;
+  esac
+  shift
+done
+
+interactive() {
+  [[ $YES == false && -t 0 && -t 1 ]] && command -v gum >/dev/null 2>&1
+}
+
+[[ -e $STATE_FILE ]] && die "already set up (state file $STATE_FILE). Run omarchy-remote-agent-remove first."
+
+# 1. Tailscale must be up. Nothing is changed before this passes.
+command -v tailscale >/dev/null 2>&1 || die "tailscale is not installed. Run omarchy-install-service-tailscale first."
+tailscale status >/dev/null 2>&1 || die "Tailscale is not up. Bring it up first (omarchy-install-service-tailscale or: sudo tailscale up), then run this again."
+ts_ip=$(tailscale ip -4 2>/dev/null | head -n1) || ts_ip=""
+[[ $ts_ip =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "Tailscale has no IPv4 address on this machine; is it logged in?"
+
+if id "$AGENT_USER" >/dev/null 2>&1; then
+  die "a user named '$AGENT_USER' already exists and was not made by this script; refusing to take it over."
+fi
+
+if [[ -z $SSH_MODE ]]; then
+  SSH_MODE=tailscale
+  if interactive; then
+    choice=$(gum choose --header "How should the agent connect?" "Tailscale SSH (recommended)" "OpenSSH, tailnet address only") || exit 1
+    [[ $choice == Tailscale* ]] || SSH_MODE=sshd
+  fi
+fi
+
+if [[ -z $SUDO_CHOICE ]]; then
+  SUDO_CHOICE=no
+  if interactive; then
+    echo
+    echo "SECOND QUESTION, separate from creating the user:"
+    echo "Give the agent limited passwordless sudo (systemctl status/restart, journalctl, pacman -Syu)?"
+    echo "Without it the agent cannot change the system. Default is No."
+    if gum confirm --default=No "Grant limited passwordless sudo?"; then SUDO_CHOICE=yes; fi
+  fi
+fi
+
+if [[ $SSH_MODE == sshd ]]; then
+  if [[ -z $KEY ]]; then
+    interactive || die "--ssh=sshd needs --key=<public key> (or run it in a terminal to be asked)."
+    KEY=$(gum input --prompt "Agent's SSH PUBLIC key: " --placeholder "ssh-ed25519 AAAA... agent@host") || exit 1
+  fi
+  [[ $KEY != *"PRIVATE KEY"* && $KEY != *$'\n'* ]] || die "that looks like a private key. Paste the public key only."
+  ssh-keygen -lf /dev/stdin <<<"$KEY" >/dev/null 2>&1 || die "not a valid SSH public key."
+fi
+
+# State is written as we go, so a failure half way still leaves removal exact.
+state_lines=("version=1")
+save_state() {
+  printf '%s\n' "${state_lines[@]}" | sudo install -Dm644 /dev/stdin "$STATE_FILE"
+}
+record() {
+  state_lines+=("$1")
+  save_state
+}
+save_state
+
+# 2. The user.
+echo "Creating user '$AGENT_USER' (no password, no sudo group)..."
+sudo useradd --create-home --shell /bin/bash --comment "Beararchy remote agent" "$AGENT_USER"
+record "user=$AGENT_USER"
+agent_home=$(getent passwd "$AGENT_USER" | cut -d: -f6)
+[[ -n $agent_home ]] || die "could not find the home directory of '$AGENT_USER'."
+
+# 3. Optional limited sudo.
+if [[ $SUDO_CHOICE == yes ]]; then
+  echo "Granting limited passwordless sudo..."
+  sudoers_tmp=$(mktemp)
+  cat >"$sudoers_tmp" <<SUDOERS
+# Written by omarchy-setup-remote-agent. Removed by omarchy-remote-agent-remove.
+$AGENT_USER ALL=(root) NOPASSWD: /usr/bin/systemctl status *, /usr/bin/systemctl restart *, /usr/bin/journalctl --no-pager *, /usr/bin/pacman -Syu
+SUDOERS
+  if ! sudo visudo -cf "$sudoers_tmp" >/dev/null; then
+    rm -f "$sudoers_tmp"
+    die "generated sudoers rule did not validate; nothing was granted. Run omarchy-remote-agent-remove to clean up."
+  fi
+  sudo install -Dm440 "$sudoers_tmp" "$SUDOERS_FILE"
+  rm -f "$sudoers_tmp"
+  record "sudoers=$SUDOERS_FILE"
+fi
+
+# 4. How it connects.
+if [[ $SSH_MODE == tailscale ]]; then
+  prefs=$(tailscale debug prefs 2>/dev/null || true)
+  if grep -q '"RunSSH": *true' <<<"$prefs"; then
+    prev=on
+  elif grep -q '"RunSSH": *false' <<<"$prefs"; then
+    prev=off
+  else
+    prev=unknown
+  fi
+  echo "Enabling Tailscale SSH..."
+  sudo tailscale set --ssh
+  record "tailscale_ssh=set"
+  record "tailscale_ssh_before=$prev"
+else
+  echo "Authorizing the agent's public key and binding sshd to the tailnet address $ts_ip..."
+  sudo install -d -m 700 "$agent_home/.ssh"
+  printf '%s\n' "$KEY" | sudo install -m 600 /dev/stdin "$agent_home/.ssh/authorized_keys"
+  sudo chown -R "$AGENT_USER:$AGENT_USER" "$agent_home/.ssh"
+
+  if systemctl is-enabled sshd.service >/dev/null 2>&1; then
+    record "sshd_before=enabled"
+  else
+    record "sshd_before=disabled"
+  fi
+  sudo install -d -m 755 "$(dirname "$SSHD_CONF")"
+  sudo install -Dm644 /dev/stdin "$SSHD_CONF" <<CONF
+# Written by omarchy-setup-remote-agent. Removed by omarchy-remote-agent-remove.
+ListenAddress $ts_ip
+Match User $AGENT_USER
+  PasswordAuthentication no
+  KbdInteractiveAuthentication no
+CONF
+  record "sshd_conf=$SSHD_CONF"
+  sudo sshd -t || die "sshd rejected the config. Run omarchy-remote-agent-remove to undo."
+  sudo systemctl enable sshd.service
+  sudo systemctl reload-or-restart sshd.service
+fi
+
+# 5. Firewall: SSH in on the tailnet interface and nothing else.
+if command -v ufw >/dev/null 2>&1; then
+  echo "Allowing SSH in on tailscale0 only..."
+  sudo ufw allow in on tailscale0 to any port 22 proto tcp comment "$UFW_COMMENT" >/dev/null
+  record "ufw_rule=allow in on tailscale0 to any port 22 proto tcp"
+  if sudo ufw status 2>/dev/null | grep -E '^(22(/tcp)?|SSH|OpenSSH)[[:space:]].*ALLOW' | grep -vq 'tailscale0'; then
+    echo "WARNING: ufw has another rule allowing SSH from outside the tailnet. This script did not add it and will not remove it." >&2
+  fi
+else
+  echo "ufw is not installed: no firewall rule was added." >&2
+  record "ufw_rule=none"
+fi
+
+# 6. Say plainly what is now reachable.
+echo
+echo "Done. What is reachable now:"
+echo "  - User '$AGENT_USER' on this machine, over SSH from devices on your tailnet ($ts_ip)."
+if [[ $SSH_MODE == tailscale ]]; then
+  echo "  - Via Tailscale SSH: who may connect is decided by your tailnet ACLs, not by keys here."
+else
+  echo "  - Via OpenSSH on the tailnet address only, with the one public key you gave."
+fi
+if [[ $SUDO_CHOICE == yes ]]; then
+  echo "  - LIMITED passwordless sudo: systemctl status/restart, journalctl --no-pager, pacman -Syu."
+  echo "    The wildcard arguments mean this is not a hard sandbox."
+else
+  echo "  - No sudo. The agent cannot change the system."
+fi
+echo "  - Firewall: SSH allowed in on tailscale0 only."
+echo
+echo "To undo everything: omarchy-remote-agent-remove"

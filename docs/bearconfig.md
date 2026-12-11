@@ -91,6 +91,7 @@ seven is an error too.
 | `services` | `user_enable` | list of user units | `systemctl --user enable` |
 | `tools` | `install` | list of: claude, vibe, hermes, ollama, zed, zen, herdr-app | the same installers `omarchy-setup-beararchy` calls |
 | `models` | `use` | list of `best:<kind>` (text, image, video, music) or recipe names | `omarchy models use <recipe> --detach`, only under `--yes` |
+| `remote` | `mode`, `sudo` | `mode`: `tailscale` or `off`; `sudo`: `no` or `limited`. Never a key | `omarchy-setup-remote-agent` / `omarchy-remote-agent-remove` (see `docs/remote-agent.md`) |
 | `git` | `name`, `email` | strings | `git config --global` |
 | `dotfiles` | `<dest>` = `{ source, mode }` | `source` inside `<file-stem>.files/` (or an absolute path); `mode` `copy` (default) or `link` | file copy or symlink, with backup |
 | `hooks` | `post` | list of shell commands | `bash -c`, only under `--allow-hooks` |
