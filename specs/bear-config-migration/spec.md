@@ -1,0 +1,3 @@
+# ~/.config/bear -> ~/.config/bearcub migration
+The conductor was renamed `bear` -> `bearcub`. Add a migration (`migrations/<unix-ts>.sh`, timestamp newer than the latest existing) that moves `~/.config/bear` to `~/.config/bearcub` only when the old one exists and the new one does not (leave a note, keep a backup copy if both exist), and updates any reference in `bin/`, `default/`, docs, and bearconfig sections to the new path. Make it idempotent.
+Acceptance: a shell test in `test/shell.d/` covering: old only (moved), both present (nothing destroyed, message), neither (no-op), run twice (no-op). Run it plus neighbouring migration tests; report results.

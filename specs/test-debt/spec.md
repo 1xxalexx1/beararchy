@@ -1,0 +1,4 @@
+# Test debt
+Three known broken or hanging tests: `test/shell.d/provision-owner-keyboard-test.sh` (fails, and hangs the runner when run in the suite although it finishes alone), `factory-reset-dispatch`, and the two-UID probe in `update-stay-awake-security`. Find root causes. Fix the test or the code, whichever is wrong; never weaken an assertion to make it pass, and say why for each. Hangs must get a timeout so the runner can never stall.
+Also record which of the tests in `test/shell.d/` fail on a clean main only because of the host (missing gawk, font `omarchy`, timezone data) and make each of those skip with a clear message when the dependency is missing instead of failing, if that is cheap and honest.
+Acceptance: run each touched test alone and the whole `test/shell.d` suite once with a hard overall timeout; report counts before and after.
