@@ -1,0 +1,33 @@
+# Beararchy Night: the house sage green after dark. Dimmer, warmer, lower contrast,
+# for the night shift (omarchy-night-shift, docs/night-shift.md).
+mode = "dark"
+
+accent = "#5f9f6e"
+selection = "#1f3524"
+muted = "#3a4f3f"
+
+background = "#0a0f0b"
+dark_background = "#070a08"
+darker_background = "#050705"
+lighter_background = "#131c15"
+
+foreground = "#a9bca7"
+dark_foreground = "#62786a"
+light_foreground = "#93a991"
+bright_foreground = "#c2d3c0"
+
+red = "#b87570"
+yellow = "#c8caa4"
+orange = "#b88c5c"
+green = "#5f9f6e"
+cyan = "#5f9f94"
+blue = "#6a93ad"
+magenta = "#a07fa1"
+brown = "#706348"
+
+bright_red = "#c98b86"
+bright_yellow = "#d3d5b0"
+bright_green = "#86b892"
+bright_cyan = "#86b8ac"
+bright_blue = "#86adc4"
+bright_magenta = "#b699b7"
