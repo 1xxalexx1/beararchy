@@ -668,7 +668,8 @@ pass "put places a widget through a ready shell"
 
 # Bar text color samples across the full bar strip and falls back to an opaque
 # bar when neither theme color can hold readable contrast across the strip.
-if command -v magick >/dev/null 2>&1; then
+# omarchy-bar-text-color's contrast analysis uses gawk's strtonum and asort.
+if command -v magick >/dev/null 2>&1 && command -v gawk >/dev/null 2>&1; then
   color_tmp=$(mktemp -d)
   trap 'rm -rf "$put_tmp" "$color_tmp"' EXIT
 
@@ -737,6 +738,8 @@ if command -v magick >/dev/null 2>&1; then
   got=$(PATH="$ROOT/bin:$PATH" "$ROOT/bin/omarchy-bar-text-color" top 26 '#cacccc' '#101315' --background "$color_tmp/block.png" --screen 1920x1080 --spans 0.450-0.550)
   [[ $got == "#cacccc" ]] || fail "flat block behind widgets leaves the strip clear" "$got"
   pass "bar-text-color keeps a flat block behind widgets clear"
+else
+  skip "magick and gawk are both needed for the bar text color checks; skipping what is missing here"
 fi
 
 require_quickshell "fallback bar widgets"

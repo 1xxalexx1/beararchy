@@ -287,13 +287,19 @@ if [[ -f /usr/share/bash-completion/bash_completion ]]; then
   pass "bash_completion lazy-loads on first completion request"
 fi
 
-title_out=$(HOME="$home" TERM=xterm-256color XDG_CACHE_HOME="$init_cache" OMARCHY_PATH="$ROOT" \
-  STARSHIP_CONFIG="$starship_cfg" OMARCHY_TEST_MISE_TOOL_BIN="$tmpdir/mise-tool/bin" \
-  OMARCHY_TEST_INIT_CALLS="$init_calls" PATH="$home/.local/state/omarchy/agent-accounts/bin:$init_bin:/usr/bin" \
-  bash --norc -ic 'source "$OMARCHY_PATH/default/bash/init"; history -s "/usr/bin/agy --continue"; printf "%s" "${PS0@P}"' 2>/dev/null)
-[[ $title_out == $'\033]2;agy\007' ]] ||
-  fail "interactive bash PS0 emits OSC 2 title for the running program" "$title_out"
-pass "interactive bash sets OSC 2 terminal title via PS0"
+# The title is emitted from PS0's ${| ... } substitution, which bash only
+# expands from 5.3 on; older bash prints the pattern where the title should be.
+if [[ $(bash --norc -c 'printf "%s" "${| printf titled; }"' 2>/dev/null) == titled ]]; then
+  title_out=$(HOME="$home" TERM=xterm-256color XDG_CACHE_HOME="$init_cache" OMARCHY_PATH="$ROOT" \
+    STARSHIP_CONFIG="$starship_cfg" OMARCHY_TEST_MISE_TOOL_BIN="$tmpdir/mise-tool/bin" \
+    OMARCHY_TEST_INIT_CALLS="$init_calls" PATH="$home/.local/state/omarchy/agent-accounts/bin:$init_bin:/usr/bin" \
+    bash --norc -ic 'source "$OMARCHY_PATH/default/bash/init"; history -s "/usr/bin/agy --continue"; printf "%s" "${PS0@P}"' 2>/dev/null)
+  [[ $title_out == $'\033]2;agy\007' ]] ||
+    fail "interactive bash PS0 emits OSC 2 title for the running program" "$title_out"
+  pass "interactive bash sets OSC 2 terminal title via PS0"
+else
+  skip "bash does not expand \${| } in PS0 (bash 5.3+ required); skipping the OSC 2 title check"
+fi
 
 # zoxide add runs asynchronously so directory changes do not block the prompt or leave shell jobs
 zoxide_async_bin="$tmpdir/zoxide-async-bin"

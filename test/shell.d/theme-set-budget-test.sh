@@ -14,6 +14,13 @@ source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/base-test.sh"
 
 require_command jq
 
+# The switch renders its templates with gawk (awk's RT carries each line's
+# terminator), so the budget cannot be measured without it.
+command -v gawk >/dev/null || {
+  skip "gawk is not installed; a theme switch renders its templates with gawk"
+  exit 0
+}
+
 require_comparable_speed "theme switch budget"
 
 # The switch costs about 0.1s on the reference laptop. Waiting on Hunk's settle

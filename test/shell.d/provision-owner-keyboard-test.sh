@@ -879,6 +879,11 @@ printf '⣿⣷⣄ ⢀⣴⣿\n' >"$oem/bundle/logo.txt"
 )
 # A logo in braille dots needs them added to the console font, beside the text
 # that screen shows. A console that cannot take them shows Omarchy's logo.
+# brand_logo measures a logo's width with awk's length, which counts
+# characters only under gawk in a UTF-8 locale; mawk (or gawk under LC_ALL=C)
+# counts bytes, so every braille dot reports three columns and the width
+# assertions below cannot run there.
+if [[ $(awk 'BEGIN { print length("⣿") }') == 1 ]]; then
 (
   agreement_form
   source <(sed -n '/^brand_console_font() {/,/^}/p' "$ROOT/bin/omarchy-provision-owner")
@@ -904,6 +909,9 @@ printf '⣿⣷⣄ ⢀⣴⣿\n' >"$oem/bundle/logo.txt"
   [[ ! -e $oem/font-asked && $BRAND_LOGO_PATH == "$OMARCHY_OEM_LOGO" ]] || fail "a logo the font already draws needs nothing added to it"
 )
 pass "the OEM's logo heads the greeter and the agreement only, with its dots added to the console font for them"
+else
+  skip "awk counts bytes, not characters (gawk in a UTF-8 locale is missing); skipping the OEM logo width checks"
+fi
 
 # The font itself: the dot patterns a logo uses are drawn in glyphs that
 # neither the logo nor the text beside it needs, and a font with no room says so.

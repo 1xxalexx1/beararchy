@@ -12,6 +12,16 @@ if (( EUID != 0 )); then
   exit 0
 fi
 
+# The reset drives the real account tools by name, as it does on a machine:
+# on Arch they sit in /usr/bin, while some other systems keep them in a sbin
+# directory a non-login PATH does not carry.
+for account_tool in userdel usermod; do
+  command -v "$account_tool" >/dev/null || {
+    skip "$account_tool is not on PATH; skipping factory account cleanup"
+    exit 0
+  }
+done
+
 test_tmp=$(mktemp -d)
 trap 'rm -rf "$test_tmp"' EXIT
 
