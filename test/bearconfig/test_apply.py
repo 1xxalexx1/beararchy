@@ -50,7 +50,7 @@ class RecordingRunner:
 
 class FakeStateMixin:
     def __init__(self, **state):
-        super().__init__(home=state.get("home", "/home/tester"))
+        super().__init__(home=state.get("home", "/home/tester"), backend=state.get("backend", "pacman"))
         self.values = state
 
     def helper_available(self, name):
@@ -97,6 +97,9 @@ class FakeStateMixin:
 
     def tool_installed(self, tool):
         return tool in self.values.get("tools", set())
+
+    def is_root(self):
+        return self.values.get("is_root", False)
 
     def sudo_usable(self):
         return self.values.get("sudo", True)
@@ -158,7 +161,7 @@ class DryRunTest(ApplyTestCase):
     )
 
     READ_ONLY = (
-        {"pacman"}, {"omarchy-pkg-present"}, {"omarchy-default-browser"}, {"omarchy-default-editor"},
+        {"pacman"}, {"dpkg-query"}, {"omarchy-pkg-present"}, {"omarchy-default-browser"}, {"omarchy-default-editor"},
         {"omarchy-default-terminal"}, {"omarchy-theme-current"}, {"timedatectl"}, {"omarchy-language"},
         {"git"}, {"systemctl"}, {"omarchy-install-ai-cli"}, {"omarchy-install-hermes-cli"}, {"pgrep"},
     )
@@ -182,8 +185,11 @@ class DryRunTest(ApplyTestCase):
                     self.assertEqual(call[2], "is-enabled")
             if call[0] == "git":
                 self.assertEqual(call[1:3], ["config", "--global"])
+            if call[0] == "dpkg-query":
+                self.assertEqual(call[1], "-W")
             if call[0] == "sudo":
                 self.fail(f"dry-run must not call sudo: {call}")
+        self.assertNotIn("apt-get", [call[0] for call in self.recorder.calls])
         self.assertNotIn("bash", [call[0] for call in self.recorder.calls])
         # The dotfile destination was never written.
         self.assertFalse((self.home / ".config/nvim").exists())

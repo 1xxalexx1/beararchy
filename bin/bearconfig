@@ -2,7 +2,7 @@
 
 # omarchy:summary=Apply or capture a declarative Beararchy machine setup from a TOML file
 # omarchy:hidden=true
-# omarchy:args=apply <file> [--dry-run] [--yes] [--only SECTION[,SECTION]] [--allow-hooks] | capture <file> [--sections a,b] [--dotfiles PATH ...] [--force] | check <file> | profiles
+# omarchy:args=apply <file> [--dry-run] [--yes] [--only SECTION[,SECTION]] [--allow-hooks] [--backend pacman|apt] | capture <file> [--sections a,b] [--dotfiles PATH ...] [--force] [--backend pacman|apt] | check <file> | profiles
 # omarchy:examples=bearconfig check profiles/example.toml | bearconfig apply profile:dev --dry-run | bearconfig profiles | bearconfig capture my-machine.toml
 
 """bearconfig: one TOML file describes a Beararchy machine.
@@ -265,6 +265,10 @@ def load_config(path):
 
 
 PROFILE_PREFIX = "profile:"
+PACKAGE_MAP_FILE = "package-map.toml"
+NON_PROFILE_FILES = frozenset({PACKAGE_MAP_FILE})
+BACKENDS = ("pacman", "apt")
+OS_RELEASE_PATH = Path("/etc/os-release")
 
 
 def user_profiles_dir():
@@ -289,6 +293,8 @@ def profile_entries(directory):
         return []
     entries = []
     for path in sorted(directory.glob("*.toml")):
+        if path.name in NON_PROFILE_FILES:
+            continue
         try:
             data = read_toml(path)
         except ConfigError:
@@ -301,9 +307,10 @@ def resolve_profile(name):
     """The file behind profile:<name>: the user's directory, then shipped."""
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", name):
         raise ConfigError(f"invalid profile name: {name!r}")
-    for path in (user_profiles_dir() / f"{name}.toml", shipped_profiles_dir() / f"{name}.toml"):
-        if path.is_file():
-            return path
+    if f"{name}.toml" not in NON_PROFILE_FILES:
+        for path in (user_profiles_dir() / f"{name}.toml", shipped_profiles_dir() / f"{name}.toml"):
+            if path.is_file():
+                return path
     names = {name for name, _ in profile_entries(user_profiles_dir())}
     names.update(name for name, _ in profile_entries(shipped_profiles_dir()))
     raise ConfigError(f"no profile named {name!r} (available: {', '.join(sorted(names)) or 'none'})")
@@ -314,6 +321,82 @@ def resolve_config_ref(ref):
     if ref.startswith(PROFILE_PREFIX):
         return resolve_profile(ref[len(PROFILE_PREFIX):])
     return Path(ref)
+
+
+# --- package backends and mapping --------------------------------------------
+
+
+def package_map_path():
+    """The shipped Arch -> other-distro package mapping table."""
+    return shipped_profiles_dir() / PACKAGE_MAP_FILE
+
+
+def parse_package_map(data, where, backend="apt"):
+    """Validate and return the package map table for one backend."""
+    if not isinstance(data, dict):
+        raise ConfigError(f"{where}: package map must be a TOML table")
+    table = data.get(backend)
+    if table is None:
+        return {}
+    if not isinstance(table, dict):
+        raise ConfigError(f"{where}: [{backend}] must be a table")
+    out = {}
+    for arch_name, entry in table.items():
+        if not isinstance(arch_name, str) or not arch_name:
+            raise ConfigError(f"{where}: [{backend}] package name must be a non-empty string")
+        if isinstance(entry, str):
+            if not entry:
+                raise ConfigError(f"{where}: [{backend}] {arch_name!r} mapping must be non-empty")
+            out[arch_name] = entry
+        elif isinstance(entry, dict):
+            if set(entry) != {"skip"} or not isinstance(entry["skip"], str) or not entry["skip"]:
+                raise ConfigError(f"{where}: [{backend}] {arch_name!r} skip entry must be {{ skip = \"reason\" }}")
+            out[arch_name] = {"skip": entry["skip"]}
+        else:
+            raise ConfigError(f"{where}: [{backend}] {arch_name!r} must be a package name string or {{ skip = \"reason\" }}")
+    return out
+
+
+def load_package_map(path=None, backend="apt"):
+    """Load and validate a package map file for one backend."""
+    map_path = Path(path) if path is not None else package_map_path()
+    data = read_toml(map_path)
+    return parse_package_map(data, str(map_path), backend=backend)
+
+
+def parse_os_release(text):
+    """Parse /etc/os-release KEY=VALUE lines into a dict."""
+    data = {}
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        key = key.strip()
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in ('"', "'"):
+            value = value[1:-1]
+        data[key] = value
+    return data
+
+
+def detect_backend_from_os_release(data):
+    """Choose 'pacman' or 'apt' from parsed /etc/os-release fields, or None."""
+    if not data:
+        return None
+    tokens = []
+    distro_id = data.get("ID", "").strip().lower()
+    if distro_id:
+        tokens.append(distro_id)
+    for parent in data.get("ID_LIKE", "").lower().split():
+        if parent not in tokens:
+            tokens.append(parent)
+    for token in tokens:
+        if token in ("arch", "archlinux"):
+            return "pacman"
+        if token in ("debian", "ubuntu"):
+            return "apt"
+    return None
 
 
 # --- TOML emitting ------------------------------------------------------------
@@ -387,8 +470,35 @@ def run(argv, input_text=None, env=None):
 class State:
     """Every read of machine state; the tests subclass this with a fake."""
 
-    def __init__(self, home=None):
+    def __init__(self, home=None, backend=None, os_release_path=OS_RELEASE_PATH):
         self.home = Path(home or os.path.expanduser("~"))
+        self._backend = backend
+        self.backend_override = None
+        self.os_release_path = Path(os_release_path)
+
+    def os_release(self):
+        try:
+            return parse_os_release(self.os_release_path.read_text(encoding="utf-8"))
+        except OSError:
+            return {}
+
+    def package_backend_name(self):
+        override = getattr(self, "backend_override", None)
+        if override is not None:
+            return override
+        configured = getattr(self, "_backend", None)
+        if configured is not None:
+            return configured
+        return detect_backend_from_os_release(self.os_release())
+
+    def package_map(self, backend="apt"):
+        path = package_map_path()
+        if not path.is_file():
+            return None
+        return load_package_map(path, backend=backend)
+
+    def is_root(self):
+        return os.geteuid() == 0
 
     def helper_available(self, name):
         return shutil.which(name) is not None
@@ -433,6 +543,16 @@ class State:
         if not self.helper_available("omarchy-pkg-present"):
             return None
         return run(["omarchy-pkg-present", name]).rc == 0
+
+    def apt_package_present(self, name):
+        if not self.helper_available("dpkg-query"):
+            return None
+        result = run(["dpkg-query", "-W", "-f=${Status}\n", name])
+        return result.rc == 0 and result.stdout.strip() == "install ok installed"
+
+    def apt_manual_packages(self):
+        output = self._read(["apt-mark", "showmanual"])
+        return set(output.split()) if output is not None else None
 
     def native_packages(self):
         output = self._read(["pacman", "-Qqen"])
@@ -528,6 +648,8 @@ class State:
         return None
 
     def sudo_usable(self):
+        if self.is_root():
+            return True
         if not self.helper_available("sudo"):
             return False
         return run(["sudo", "-n", "true"]).rc == 0
@@ -576,7 +698,7 @@ class State:
 class Action:
     """One planned change: a command to run, or a filesystem operation."""
 
-    def __init__(self, section, text, argv=None, fs=None, needs_sudo=False, hook=False, requires_yes=False, fail_reason=None):
+    def __init__(self, section, text, argv=None, fs=None, needs_sudo=False, hook=False, requires_yes=False, fail_reason=None, env=None):
         self.section = section
         self.text = text
         self.argv = argv
@@ -590,6 +712,7 @@ class Action:
         # recipe, one that does not fit): reported as a failed step, never
         # silently skipped.
         self.fail_reason = fail_reason
+        self.env = env
 
 
 class Context:
@@ -610,29 +733,168 @@ def _unsupported(notes, missing):
         notes.append("unsupported here: " + ", ".join(sorted(set(missing))) + " not found")
 
 
+class PacmanBackend:
+    """Arch / Omarchy package backend (byte-for-byte existing behaviour)."""
+
+    name = "pacman"
+
+    def plan(self, section, state, ctx):
+        actions, notes, missing = [], [], []
+
+        def present(pkg):
+            result = state.package_present(pkg)
+            if result is None:
+                missing.append("omarchy-pkg-present")
+                return None
+            return result
+
+        for pkg in section.get("native", []):
+            if present(pkg) is False:
+                actions.append(Action("packages", f"+ {pkg} (native)", argv=["omarchy-pkg-add", pkg], needs_sudo=True))
+        for pkg in section.get("aur", []):
+            if present(pkg) is False:
+                actions.append(Action("packages", f"+ {pkg} (aur)", argv=["omarchy-pkg-aur-add", pkg], needs_sudo=True))
+        # Only packages named in remove are ever removed; nothing is removed for
+        # being absent from the file.
+        for pkg in section.get("remove", []):
+            if present(pkg) is True:
+                actions.append(Action("packages", f"- {pkg}", argv=["omarchy-pkg-drop", pkg], needs_sudo=True))
+        _unsupported(notes, missing)
+        return actions, notes
+
+    def capture(self, state):
+        native = state.native_packages()
+        foreign = state.foreign_packages()
+        if native is None and foreign is None:
+            return None, ["packages: unsupported here (pacman not found)"]
+        data = {}
+        if native is not None:
+            data["native"] = sorted(native)
+        if foreign is not None:
+            data["aur"] = sorted(foreign)
+        return _clean_section(data), []
+
+
+class AptBackend:
+    """Debian / Ubuntu package backend using dpkg-query, apt-get and package-map.toml."""
+
+    name = "apt"
+
+    def _argv(self, state, *cmd):
+        return list(cmd) if state.is_root() else ["sudo", *cmd]
+
+    def plan(self, section, state, ctx):
+        actions, notes, missing = [], [], []
+        pkg_map = state.package_map("apt")
+        if pkg_map is None:
+            notes.append(f"unsupported here: package map (profiles/{PACKAGE_MAP_FILE}) not found")
+            return actions, notes
+
+        def present(apt_name):
+            result = state.apt_package_present(apt_name)
+            if result is None:
+                missing.append("dpkg-query")
+                return None
+            return result
+
+        seen_install = set()
+        for pkg in section.get("native", []):
+            entry = pkg_map.get(pkg)
+            if entry is None:
+                notes.append(f"unsupported here: {pkg} (no apt mapping in {PACKAGE_MAP_FILE})")
+                continue
+            if isinstance(entry, dict):
+                notes.append(f"skipped on apt: {pkg} ({entry['skip']})")
+                continue
+            apt_name = entry
+            if apt_name in seen_install:
+                continue
+            seen_install.add(apt_name)
+            if present(apt_name) is False:
+                if not state.helper_available("apt-get"):
+                    missing.append("apt-get")
+                    continue
+                label = f"+ {apt_name} (apt)" if apt_name == pkg else f"+ {apt_name} (apt, from {pkg})"
+                actions.append(
+                    Action(
+                        "packages",
+                        label,
+                        argv=self._argv(state, "apt-get", "install", "-y", "--no-install-recommends", apt_name),
+                        needs_sudo=True,
+                        env={"DEBIAN_FRONTEND": "noninteractive"},
+                    )
+                )
+
+        for pkg in section.get("aur", []):
+            entry = pkg_map.get(pkg)
+            if isinstance(entry, dict):
+                notes.append(f"skipped on apt: {pkg} ({entry['skip']})")
+            else:
+                notes.append(f"unsupported here: {pkg} (AUR packages are not supported on apt)")
+
+        seen_remove = set()
+        for pkg in section.get("remove", []):
+            entry = pkg_map.get(pkg)
+            if entry is None:
+                notes.append(f"unsupported here: {pkg} (no apt mapping in {PACKAGE_MAP_FILE})")
+                continue
+            if isinstance(entry, dict):
+                notes.append(f"skipped on apt: {pkg} ({entry['skip']})")
+                continue
+            apt_name = entry
+            if apt_name in seen_remove:
+                continue
+            seen_remove.add(apt_name)
+            if present(apt_name) is True:
+                if not state.helper_available("apt-get"):
+                    missing.append("apt-get")
+                    continue
+                label = f"- {apt_name} (apt)" if apt_name == pkg else f"- {apt_name} (apt, from {pkg})"
+                actions.append(
+                    Action(
+                        "packages",
+                        label,
+                        argv=self._argv(state, "apt-get", "remove", "-y", apt_name),
+                        needs_sudo=True,
+                        env={"DEBIAN_FRONTEND": "noninteractive"},
+                    )
+                )
+
+        _unsupported(notes, missing)
+        return actions, notes
+
+    def capture(self, state):
+        manual = state.apt_manual_packages()
+        if manual is None:
+            return None, ["packages: unsupported here (apt-mark not found)"]
+        pkg_map = state.package_map("apt") or {}
+        reverse = {}
+        for arch_name, entry in sorted(pkg_map.items()):
+            if isinstance(entry, str) and entry not in reverse:
+                reverse[entry] = arch_name
+        native = sorted({reverse.get(pkg, pkg) for pkg in manual})
+        return _clean_section({"native": native}), []
+
+
+PACKAGE_BACKENDS = {
+    "pacman": PacmanBackend(),
+    "apt": AptBackend(),
+}
+
+
+def get_package_backend(state):
+    """Return the active PackageBackend for state, or None when unknown."""
+    name = state.package_backend_name()
+    if name is None:
+        return None
+    return PACKAGE_BACKENDS.get(name)
+
+
 def plan_packages(section, state, ctx):
-    actions, notes, missing = [], [], []
-
-    def present(pkg):
-        result = state.package_present(pkg)
-        if result is None:
-            missing.append("omarchy-pkg-present")
-            return None
-        return result
-
-    for pkg in section.get("native", []):
-        if present(pkg) is False:
-            actions.append(Action("packages", f"+ {pkg} (native)", argv=["omarchy-pkg-add", pkg], needs_sudo=True))
-    for pkg in section.get("aur", []):
-        if present(pkg) is False:
-            actions.append(Action("packages", f"+ {pkg} (aur)", argv=["omarchy-pkg-aur-add", pkg], needs_sudo=True))
-    # Only packages named in remove are ever removed; nothing is removed for
-    # being absent from the file.
-    for pkg in section.get("remove", []):
-        if present(pkg) is True:
-            actions.append(Action("packages", f"- {pkg}", argv=["omarchy-pkg-drop", pkg], needs_sudo=True))
-    _unsupported(notes, missing)
-    return actions, notes
+    backend = get_package_backend(state)
+    if backend is None:
+        return [], ["unsupported here: no supported package backend detected from /etc/os-release (pass --backend pacman or --backend apt)"]
+    return backend.plan(section, state, ctx)
 
 
 def plan_defaults(section, state, ctx):
@@ -1034,7 +1296,8 @@ def apply_actions(actions, state, allow_hooks=False, yes=False):
             if action.fs is not None:
                 action.fs()
             else:
-                result = run(action.argv)
+                env = {**os.environ, **action.env} if action.env else None
+                result = run(action.argv, env=env)
                 if result.rc != 0:
                     detail = (result.stderr or result.stdout).strip().splitlines()
                     raise RuntimeError(detail[-1] if detail else f"exit {result.rc}")
@@ -1068,8 +1331,14 @@ def command_apply(args):
         print(f"error: {exc}", file=sys.stderr)
         return 2
     state = State()
+    if getattr(args, "backend", None):
+        state.backend_override = args.backend
     ctx = Context(path)
-    actions, notes = build_plan(config, state, ctx, only=only)
+    try:
+        actions, notes = build_plan(config, state, ctx, only=only)
+    except ConfigError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     if actions or notes:
         print(render_plan(actions, notes, config, path))
     if not actions:
@@ -1210,16 +1479,10 @@ def _clean_section(data):
 
 
 def capture_packages(state):
-    native = state.native_packages()
-    foreign = state.foreign_packages()
-    if native is None and foreign is None:
-        return None, ["packages: unsupported here (pacman not found)"]
-    data = {}
-    if native is not None:
-        data["native"] = sorted(native)
-    if foreign is not None:
-        data["aur"] = sorted(foreign)
-    return _clean_section(data), []
+    backend = get_package_backend(state)
+    if backend is None:
+        return None, ["packages: unsupported here (no supported package backend detected; pass --backend pacman or --backend apt)"]
+    return backend.capture(state)
 
 
 def capture_defaults(state):
@@ -1354,6 +1617,8 @@ def command_capture(args):
     import socket
 
     state = State()
+    if getattr(args, "backend", None):
+        state.backend_override = args.backend
     config = {"version": 1, "name": socket.gethostname().split(".")[0]}
     notes = []
     for section in CAPTURE_SECTIONS:
@@ -1367,7 +1632,11 @@ def command_capture(args):
                 config["dotfiles"] = entries
             notes.extend(f"skipped: {line}" for line in skipped)
             continue
-        data, section_notes = CAPTURE_HANDLERS[section](state)
+        try:
+            data, section_notes = CAPTURE_HANDLERS[section](state)
+        except ConfigError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
         notes.extend(section_notes)
         if data:
             config[section] = data
@@ -1450,6 +1719,7 @@ def build_parser():
         prog="bearconfig",
         description="Apply or capture a declarative Beararchy machine setup. See docs/bearconfig.md for the file format.",
     )
+    parser.add_argument("--backend", choices=BACKENDS, default=None, help="Package backend to use (default: auto-detect from /etc/os-release)")
     sub = parser.add_subparsers(dest="command", required=True)
 
     check = sub.add_parser("check", help="Validate a config file and print a summary")
@@ -1462,6 +1732,7 @@ def build_parser():
     apply_parser.add_argument("--yes", action="store_true", help="Apply without asking")
     apply_parser.add_argument("--only", metavar="SECTION[,SECTION]", help="Plan and apply only these sections: " + ",".join(SECTIONS))
     apply_parser.add_argument("--allow-hooks", action="store_true", help="Run the commands in [hooks]; they never run without this")
+    apply_parser.add_argument("--backend", choices=BACKENDS, default=argparse.SUPPRESS, help="Package backend to use (default: auto-detect from /etc/os-release)")
     apply_parser.set_defaults(run=command_apply)
 
     capture = sub.add_parser("capture", help="Write the current machine to a config file")
@@ -1469,6 +1740,7 @@ def build_parser():
     capture.add_argument("--sections", metavar="A,B", help="Only capture these sections: " + ",".join(CAPTURE_SECTIONS) + " (default: all but dotfiles)")
     capture.add_argument("--dotfiles", nargs="+", metavar="PATH", help="Capture these paths as dotfiles into <file-stem>.files/ (secrets and forbidden directories are refused)")
     capture.add_argument("--force", action="store_true", help="Overwrite the file if it exists")
+    capture.add_argument("--backend", choices=BACKENDS, default=argparse.SUPPRESS, help="Package backend to use (default: auto-detect from /etc/os-release)")
     capture.set_defaults(run=command_capture)
 
     profiles = sub.add_parser("profiles", help="List shipped and user profiles with their descriptions")

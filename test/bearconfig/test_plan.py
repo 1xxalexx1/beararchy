@@ -53,7 +53,7 @@ class FakeStateMixin:
     """A State whose every answer is a constructor argument."""
 
     def __init__(self, **state):
-        super().__init__(home="/home/tester")
+        super().__init__(home="/home/tester", backend=state.get("backend", "pacman"))
         self.packages = set(state.get("packages", []))
         self.browser = state.get("browser", "zen")
         self.editor = state.get("editor", "zed")

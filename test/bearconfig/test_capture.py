@@ -31,7 +31,7 @@ class CaptureStateMixin:
     """Everything capture reads, canned."""
 
     def __init__(self, **state):
-        super().__init__(home=state.pop("home", "/home/tester"))
+        super().__init__(home=state.pop("home", "/home/tester"), backend=state.pop("backend", "pacman"))
         self.values = state
 
     def helper_available(self, name):
@@ -299,7 +299,7 @@ class CaptureSectionsTest(CaptureTestCase):
             def cmd_present(self, name):
                 return False
 
-        rc, out, _ = self.capture(["capture", str(self.tmp / "m.toml")], state=BareState(home=str(self.home)))
+        rc, out, _ = self.capture(["capture", str(self.tmp / "m.toml")], state=BareState(home=str(self.home), backend="pacman"))
         self.assertEqual(rc, 0)
         self.assertIn("packages: unsupported here (pacman not found)", out)
         self.assertIn("defaults: unsupported here (browser reader not found)", out)

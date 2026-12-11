@@ -1,0 +1,42 @@
+# Package name mapping from canonical (Arch) package names used in Beararchy
+# profiles to Debian/Ubuntu (apt) package names.
+#
+# Each entry under [apt] is either:
+#   "<arch-name>" = "<apt-name>"            # install or remove this apt package
+#   "<arch-name>" = { skip = "<reason>" }   # explicitly skipped on apt
+#
+# Names not listed here are never guessed; bearconfig reports them as
+# unsupported on the apt backend.
+
+[apt]
+# base
+bat = "bat"
+btop = "btop"
+eza = "eza"
+fd = "fd-find"
+fzf = "fzf"
+git = "git"
+ripgrep = "ripgrep"
+zoxide = "zoxide"
+
+# server
+fail2ban = "fail2ban"
+htop = "htop"
+openssh = "openssh-server"
+rsync = "rsync"
+tmux = "tmux"
+ufw = "ufw"
+
+# dev
+docker = "docker.io"
+docker-buildx = "docker-buildx"
+docker-compose = "docker-compose"
+lazygit = "lazygit"
+mise-bin = { skip = "not in Debian apt repositories; install from https://mise.run" }
+nvim = "neovim"
+uv = { skip = "not in Debian apt repositories; install from https://astral.sh/uv" }
+
+# example
+jq = "jq"
+pinta = "pinta"
+zen-browser-bin = { skip = "AUR package; not in Debian apt repositories" }
