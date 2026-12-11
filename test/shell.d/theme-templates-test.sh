@@ -4,6 +4,13 @@ set -euo pipefail
 
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/base-test.sh"
 
+# The renderer keeps each template line's own terminator in awk's RT, a gawk
+# variable that mawk does not set: rendered files would lose every newline.
+command -v gawk >/dev/null || {
+  skip "gawk is not installed; theme templates render through gawk"
+  exit 0
+}
+
 test_tmp=$(mktemp -d)
 trap 'rm -rf "$test_tmp"' EXIT
 

@@ -4,6 +4,10 @@ set -euo pipefail
 
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/base-test.sh"
 
+# omarchy-battery-status reads its strings through omarchy-i18n from this
+# checkout, which a bare machine's PATH does not carry.
+export PATH="$ROOT/bin:$PATH"
+
 tmp_dir=$(mktemp -d)
 trap 'rm -rf "$tmp_dir"' EXIT
 
